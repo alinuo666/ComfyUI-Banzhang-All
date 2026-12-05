@@ -401,9 +401,19 @@ def _crop_axis(t, axis_dim, lo, hi):
 # 「整幅激活 ÷ 预算」向上取整就是能塞下的最少块数。
 # ============================================================
 _H3_HIDDEN = 5376
-_TIME_TOKEN_FACTOR = 8          # 时间维膨胀（由 38k 锚点反推的校准值）
-_ACT_ALIVE = 5                  # 同时存活的激活张量数（2GB / 0.4GB）
-_AUTO_MARGIN = int(1.5 * 1024 ** 3)   # 给 aimdo 权重页 / 碎片留的工作空间
+# H3 3D patch 为 (1, 2, 2)，t_frames 本身即时间 patch 数，无 8 倍膨胀（旧值 8 导致
+# 估算比二采实测公式虚高 8 倍，24G 卡被误切 11~22 段）。现校准为 1，与二采公式吻合。
+_TIME_TOKEN_FACTOR = 1
+_ACT_ALIVE = 5                  # 同时存活的激活张量数
+_AUTO_MARGIN = int(1.5 * 1024 ** 3)   # 大显存卡安全余量上限（低显存卡按比例自适应缩放）
+
+
+def _auto_margin_bytes(free_bytes):
+    """按实时空闲显存自适应留安全余量：clamp(free * 25%, 0.5GB, 1.5GB)。
+    8G+16G 卡（空闲 ~2.5GB）留 ~0.62GB 不误判；24G/48G 卡留满 1.5GB 防碎片。"""
+    if not free_bytes or free_bytes <= 0:
+        return _AUTO_MARGIN
+    return int(min(_AUTO_MARGIN, max(512 * 1024 ** 2, int(free_bytes * 0.25))))
 # 块数上限：8 是老版本拍出来的，低显存跑大画布会被卡死 —— 1248x704 整幅激活
 # ≈37GB，6G 卡要 13 块，8 块必爆；16 块每块 2.3GB 实测能跑（用户实测背书）。
 # 块数只增加融合次数（每步 N 次前向），不增加单次前向的激活峰值，所以放宽到
@@ -447,8 +457,32 @@ def _coerce_int(value, default: int, name: str) -> int:
     return n
 
 
+def _estimate_activation_bytes(H, W, t_frames):
+    """按 H3 packed 序列长度估算整幅单次前向的激活显存（字节）。"""
+    if not t_frames:
+        return 0
+    rows = (max(2, int(H)) // 2) * (max(2, int(W)) // 2)      # 2×2 patch 后的行数/帧
+    s_tokens = rows * max(1, int(t_frames)) * _TIME_TOKEN_FACTOR
+    return int(s_tokens * _H3_HIDDEN * 2 * _ACT_ALIVE)
+
+
+def _dynamic_headroom_bytes(H, W, t_frames, device=None):
+    """按当前画布与时长动态计算防换页所需的显存余量（不再写死 2GB）。
+    上限按显卡总显存的 55% 封顶，避免为了大画布强行换出 20GB 扩散模型本体。"""
+    est = _estimate_activation_bytes(H, W, t_frames)
+    need = max(_HEADROOM_BYTES, est + _AUTO_MARGIN)
+    if device is not None:
+        try:
+            total = comfy.model_management.get_total_memory(device)
+            if total and total > 0:
+                need = min(need, int(total * 0.55))
+        except Exception:
+            pass
+    return int(need)
+
+
 def _auto_tiles_for_vram(free_bytes, H, W, t_frames):
-    """按空闲显存反推末段需要的块数。返回 0=显存富余整幅 / 2~8=块数。
+    """按空闲显存反推末段需要的块数。返回 0=显存富余整幅 / 2~16=块数。
 
     拿不到显存信号（free_bytes 为空）时返回 0 之外的做法是危险的 —— 那会
     在最需要分块的机器上误判成整幅。所以这里返回 None 让调用方退回
@@ -456,17 +490,16 @@ def _auto_tiles_for_vram(free_bytes, H, W, t_frames):
     """
     if not free_bytes or free_bytes <= 0 or not t_frames:
         return None
-    rows = (max(2, H) // 2) * (max(2, W) // 2)      # 2×2 patch 后的行数/帧
-    s_tokens = rows * max(1, int(t_frames)) * _TIME_TOKEN_FACTOR
-    act_full = s_tokens * _H3_HIDDEN * 2 * _ACT_ALIVE
-    budget = free_bytes - _AUTO_MARGIN
+    act_full = _estimate_activation_bytes(H, W, t_frames)
+    margin = _auto_margin_bytes(free_bytes)
+    budget = free_bytes - margin
     if budget <= 0:
-        log.warning("[班长SelfLift·分块] 空闲显存 %.2fGB 连安全余量 %.1fGB 都不够，"
+        log.warning("[班长SelfLift·分块] 空闲显存 %.2fGB 连安全余量 %.2fGB 都不够，"
                     "按 8 块极限尝试（大概率仍紧张：建议缩短时长或减小画布）",
-                    free_bytes / 1024 ** 3, _AUTO_MARGIN / 1024 ** 3)
+                    free_bytes / 1024 ** 3, margin / 1024 ** 3)
         return 8
-    if act_full * 2 <= budget:
-        return 0            # 激活只占预算一半以下 → 整幅最干净，不付融合代价
+    if act_full <= budget:
+        return 0            # 真实激活已能装进预算 → 整幅纯 GPU 最快最干净，不付融合代价
     n = -(-act_full // budget)                      # 整数上取整，不引 math
     if n > _TILE_MAX:
         log.warning("[班长SelfLift·分块] 整幅激活估算 %.1fGB，按 %.2fGB 预算需要 %d 块，"
@@ -620,6 +653,70 @@ def _plan_temporal_segs(total_t, audio_total, mode, chunk_frames, overlap_frames
     log.info("[班长SelfLift·时间] 末段改走共享轨迹时间分块：%d 段"
              "（各窗共用同一条去噪轨迹、同一噪声水平，段间三角羽化融合）", len(segs))
     return segs
+
+
+def _auto_plan_anti_paging(H, W, t_frames, audio_total, device,
+                           spatial_params=None, time_mode=_TIME_MODE_AUTO,
+                           chunk_frames=73, overlap_frames=22,
+                           allow_auto_spatial=True, tag="[班长SelfLift·防换页]"):
+    """全自动防 CPU 换页规划：显存够 → 整幅纯 GPU；不够 → 优先时间分块，单段仍超再叠空间分块。
+
+    返回 ``(time_segs, tiling)``。
+    """
+    free_bytes = comfy.model_management.get_free_memory(device)
+    act_full = _estimate_activation_bytes(H, W, t_frames)
+
+    time_segs = None
+    if time_mode != _TIME_MODE_OFF:
+        time_segs = _plan_temporal_segs(
+            t_frames, audio_total, time_mode, chunk_frames, overlap_frames,
+            H, W, free_bytes if time_mode == _TIME_MODE_AUTO else None)
+
+    eff_t = max((ve - vs for vs, ve, _, _ in time_segs), default=t_frames) if time_segs else t_frames
+    act_after_time = _estimate_activation_bytes(H, W, eff_t)
+
+    tiling = None
+    _vram_budget = max(0, int(free_bytes) - _auto_margin_bytes(free_bytes)) if free_bytes else 0
+    # 时间分块已生效且单时间段激活已压进 GPU 预算时，不再额外叠加空间块（避免前向次数翻倍与画面接缝）
+    _time_fits_gpu = bool(time_segs is not None and _vram_budget > 0 and act_after_time <= _vram_budget)
+    if spatial_params is not None:
+        n_manual = spatial_params.get("n_tiles")
+        if time_segs is not None and n_manual == 0:
+            if _time_fits_gpu:
+                log.info("%s 时间分块已把单段激活压至 %.2fGB（预算 %.2fGB），无需再叠空间块",
+                         tag, act_after_time / 1024 ** 3, _vram_budget / 1024 ** 3)
+            else:
+                log.info("%s 时间分块后单段激活仍需 %.2fGB（预算 %.2fGB），自动叠加空间分块防 CPU 换页",
+                         tag, act_after_time / 1024 ** 3, _vram_budget / 1024 ** 3)
+                tiling = _plan_fullres_tiling(
+                    spatial_params, H, W, n_tiles_manual=0,
+                    free_bytes=free_bytes, t_frames=eff_t)
+        else:
+            tiling = _plan_fullres_tiling(
+                spatial_params, H, W, n_tiles_manual=n_manual,
+                free_bytes=(free_bytes if n_manual == 0 else None),
+                t_frames=eff_t)
+    elif allow_auto_spatial and not _time_fits_gpu:
+        # 未连接外部分块参数时：仅当单段激活仍超空闲显存预算，才自动兜底切空间块，
+        # 显存充裕时绝不额外切块，保持整幅纯 GPU 最快速度与零接缝画质。
+        need_sp = _auto_tiles_for_vram(free_bytes, H, W, eff_t)
+        if need_sp:
+            default_sp = {"tw": 40, "th": 40, "ol_w": 8, "ol_h": 8, "mt": 24}
+            tiling = _plan_fullres_tiling(
+                default_sp, H, W, n_tiles_manual=0,
+                free_bytes=free_bytes, t_frames=eff_t)
+            if tiling is not None:
+                log.info("%s 画布 %dx%d（T=%d）估算激活 %.2fGB 超出空闲显存 %.2fGB，"
+                         "已自动启用空间分块兜底，防止触发 CPU 换页",
+                         tag, W * 16, H * 16, eff_t,
+                         act_after_time / 1024 ** 3, free_bytes / 1024 ** 3)
+
+    if time_segs is None and tiling is None and free_bytes and act_full > free_bytes:
+        log.warning("%s 当前画布 %dx%d（T=%d）整幅激活估算 %.2fGB > 空闲显存 %.2fGB，"
+                    "但分块已关闭，可能触发 ComfyUI 动态显存换页变慢",
+                    tag, W * 16, H * 16, t_frames,
+                    act_full / 1024 ** 3, free_bytes / 1024 ** 3)
+    return time_segs, tiling
 
 
 def _validate_tiling_keyframes(guider, H, W):
@@ -854,14 +951,15 @@ def _sample_tiled_highres(guider, model, sigmas, extra_args, callback,
     # 本函数已自做掩码预混合 + 逐 tile 裁切，guider 只认 model_options/seed，
     # 多余的键必须过滤掉，否则 outer_predict_noise 直接 TypeError。
     guider_kwargs = {k: v for k, v in extra_args.items() if k != "denoise_mask"}
-    # 全局坐标注入的写入点：每块预测前把本块在整幅中的偏移写进 transformer_options，
-    # 由 banzhang_h3_tile_pos 的 diffusion_model wrapper 换算成整幅坐标系下的
-    # RoPE 位置（防"每块把条带当独立完整小画布"——分身小人/彩色圆点的根因）。
+    # 全局坐标注入的写入点：浅拷贝 model_options / transformer_options 再写入本块偏移，
+    # 避免原地污染外层共享字典；由 banzhang_h3_tile_pos 的 diffusion_model wrapper
+    # 换算成整幅坐标系下的 RoPE 位置（防"每块把条带当独立完整小画布"）。
     _mo = guider_kwargs.get("model_options")
-    if not isinstance(_mo, dict):
-        _mo = {}
-        guider_kwargs["model_options"] = _mo
-    _to = _mo.setdefault("transformer_options", {})
+    _mo = dict(_mo) if isinstance(_mo, dict) else {}
+    _to = _mo.get("transformer_options")
+    _to = dict(_to) if isinstance(_to, dict) else {}
+    _mo["transformer_options"] = _to
+    guider_kwargs["model_options"] = _mo
 
     try:
         for i in comfy.utils.model_trange(steps, disable=disable_pbar):
@@ -1143,12 +1241,50 @@ class _SelfLiftProgressive:
         started = time.perf_counter()
         self._busy = True
         try:
+            # 起始段防换页体检：二采出口等大画布进单级节点时，连放大前阶段也可能爆显存触发换页。
+            # 显存够 → 走原 inner_sample 整幅最快路径；显存不够 → 自动走同步分块压进纯 GPU。
+            low_need = _dynamic_headroom_bytes(H, W, t, device)
+            _ensure_highres_headroom(guider.model_patcher, device, need=low_need)
+            low_time_segs, low_tiling = _auto_plan_anti_paging(
+                H, W, t, int(shapes[1][-1]), device,
+                spatial_params=None, time_mode=_TIME_MODE_AUTO,
+                allow_auto_spatial=(self.spatial_params is not None),
+                tag="[班长SelfLift·起始段]")
             if low_conds is not None:
                 guider.conds = low_conds
             try:
-                guider.inner_sample(low_noise, low_outer, device,
-                                    sampler_obj, sigmas[:ts + 1], low_mask, cb_low,
-                                    disable_pbar, seed, latent_shapes=base_shapes)
+                if low_tiling is not None or low_time_segs is not None:
+                    # 分块路径需自己按起始网格做一次 process_conds（与多级首段同口径）
+                    if low_conds is not None:
+                        guider.conds = comfy.samplers.process_conds(
+                            model, low_noise, low_conds, device,
+                            latent_image=low_outer, denoise_mask=low_mask,
+                            seed=seed, latent_shapes=base_shapes)
+                    model.latent_shapes = base_shapes
+                    if low_tiling is not None:
+                        lt_axis, lt_starts, lt_size, lt_ov, lt_fe = low_tiling
+                        _validate_tiling_keyframes(guider, H, W)
+                    else:
+                        lt_axis, lt_starts, lt_size, lt_ov, lt_fe = "H", [0], H, 0, 0
+                    low_sigmas = sigmas[:ts + 1]
+                    low_extra = dict(extra_args)
+                    _lmo = dict(low_extra.get("model_options") or {})
+                    _lto = dict(_lmo.get("transformer_options") or {})
+                    _lto["sample_sigmas"] = low_sigmas
+                    _lmo["transformer_options"] = _lto
+                    low_extra["model_options"] = _lmo
+                    x0_low_state = model.model_sampling.noise_scaling(
+                        low_sigmas[0], low_noise, low_outer, False)
+                    _sample_tiled_highres(
+                        guider, model, low_sigmas, low_extra, cb_low,
+                        x0_low_state, low_outer, low_noise, low_mask,
+                        base_shapes, lt_axis, lt_starts, lt_size, lt_ov, lt_fe,
+                        H, W, step_offset=0, total_steps=total_steps,
+                        disable_pbar=disable_pbar, temporal_segs=low_time_segs)
+                else:
+                    guider.inner_sample(low_noise, low_outer, device,
+                                        sampler_obj, sigmas[:ts + 1], low_mask, cb_low,
+                                        disable_pbar, seed, latent_shapes=base_shapes)
             finally:
                 guider.conds = saved_conds
                 model.latent_shapes = saved_latent_shapes
@@ -1159,9 +1295,8 @@ class _SelfLiftProgressive:
                     "采样器可能被其它插件包装")
 
             # 过渡 ------------------------------------------------------
-            # 放大模型也要吃显存：提前按 4GB 预算把主模型部分换出。
-            # 否则 lifter 只能拿到 ~0.6GB，时间分块被压到 8 帧/片，
-            # 3D 时间感受野被切碎 —— 这是放大后时间向重影的主要来源。
+            # 先回收起始段显存碎片，再按 4GB 预算为 3D 放大器腾空间，避免空闲只剩 0.5GB 被迫切 14 片。
+            comfy.model_management.soft_empty_cache()
             _ensure_highres_headroom(guider.model_patcher, device,
                                      need=4 * 1024 ** 3)
             state = captured.get("x")
@@ -1220,16 +1355,18 @@ class _SelfLiftProgressive:
                 _lifter.release()
 
             # 放大后收尾 ------------------------------------------------
-            # 新网格首次前向要重新录制显存图；只在真的缺预算时才按需凑一点，
-            # 显存够用时不动任何模型（VAE 原地保留，后续节点零代价）
+            # 按放大后真实画布 (h2, w2, t) 动态计算显存余量，不再写死 2GB 门槛。
             raise_elapsed = time.perf_counter() - started - low_elapsed
-            how, free_now, freed = _ensure_highres_headroom(guider.model_patcher, device)
+            comfy.model_management.soft_empty_cache()
+            high_need = _dynamic_headroom_bytes(h2, w2, t, device)
+            how, free_now, freed = _ensure_highres_headroom(
+                guider.model_patcher, device, need=high_need)
             log.info(
                 "[班长SelfLift] 过渡完成：放大耗时 %.3fs；放大后预算 %s"
-                "（可用 %.2fGB，按需释放 %.0fMB，门槛 %.0fMB）；"
+                "（可用 %.2fGB，按需释放 %.0fMB，动态门槛 %.0fMB）；"
                 "放大后 %d 步开始（首步含新网格显存图录制，会比后续步慢）",
                 raise_elapsed, how, free_now / 1024 ** 3, freed / 1024 ** 2,
-                _HEADROOM_BYTES / 1024 ** 2, total_steps - ts)
+                high_need / 1024 ** 2, total_steps - ts)
 
             high_calls = 0
 
@@ -1263,26 +1400,31 @@ class _SelfLiftProgressive:
             else:
                 log.warning("[班长SelfLift] 读不到 guider.original_conds，放大后将沿用起始网格条件")
 
-            tiling = None
-            if self.spatial_params is not None:
-                # n_tiles 缺省时为 None → _plan_fullres_tiling 按 sp 里的 tw 自动推算，
-                # 「H3 终极放大参数」不产出 n_tiles 键 → get 得 None → tw 自动推算，
-                # 与该节点原口径完全一致；字典里带 n_tiles（0=智能 / 2~8=手动）时走新语义。
-                tiling = _plan_fullres_tiling(
-                    self.spatial_params, h2, w2,
-                    n_tiles_manual=self.spatial_params.get("n_tiles"),
-                    t_frames=t)
+            time_segs, tiling = _auto_plan_anti_paging(
+                h2, w2, t, int(shapes[1][-1]), device,
+                spatial_params=self.spatial_params,
+                time_mode=_TIME_MODE_AUTO,
+                allow_auto_spatial=False,
+                tag="[班长SelfLift·放大后]")
             model.latent_shapes = high_shapes
             if high_conds is not None:
                 guider.conds = high_conds
             try:
-                if tiling is not None:
-                    axis, starts, tile_size, ov, fe = tiling
-                    _validate_tiling_keyframes(guider, h2, w2)
+                if tiling is not None or time_segs is not None:
+                    if tiling is not None:
+                        axis, starts, tile_size, ov, fe = tiling
+                        _validate_tiling_keyframes(guider, h2, w2)
+                        desc = (f"长边={axis} 共{len(starts)}块 "
+                                f"tile={tile_size}格 overlap={ov} 羽化={fe}")
+                        if time_segs is not None:
+                            desc = f"时间 {len(time_segs)} 段 × 空间（{desc}）"
+                    else:
+                        axis, starts, tile_size, ov, fe = "H", [0], h2, 0, 0
+                        desc = f"时间 {len(time_segs)} 段（空间整幅）"
                     log.info(
-                        "[班长SelfLift·分块] 放大后收尾改为逐步同步分块：长边=%s 共%d块 "
-                        "tile=%d格 overlap=%d 羽化=%d（画布 %d格×%d格 / %dpx×%dpx）",
-                        axis, len(starts), tile_size, ov, fe, h2, w2, w2 * 16, h2 * 16)
+                        "[班长SelfLift·分块] 放大后收尾自动走逐步同步分块：%s"
+                        "（画布 %d格×%d格 / %dpx×%dpx）",
+                        desc, h2, w2, w2 * 16, h2 * 16)
                     # 与 KSAMPLER.sample 同口径的入口加噪：CONST 下
                     # noise_scaling(σ, 0, latent) = (1-σ)·latent，恰好还原换纸状态
                     # （噪声为全零，max_denoise 取 False 与否不影响结果）
@@ -1291,7 +1433,8 @@ class _SelfLiftProgressive:
                         guider, model, sigmas[ts:], extra_args, cb_high,
                         x0_state, high_latent, high_noise, high_mask,
                         high_shapes, axis, starts, tile_size, ov, fe, h2, w2,
-                        step_offset=ts, total_steps=total_steps, disable_pbar=disable_pbar)
+                        step_offset=ts, total_steps=total_steps,
+                        disable_pbar=disable_pbar, temporal_segs=time_segs)
                 else:
                     out = executor(guider, sigmas[ts:], extra_args, cb_high,
                                    high_noise, high_latent, high_mask, disable_pbar)
@@ -1329,7 +1472,7 @@ class BanZhang_SelfLiftProgressive:
     """SelfLift 渐进分辨率采样补丁（MODEL → MODEL，学习式 latent 提升路线）。"""
 
     DESCRIPTION = (
-        "采样中途放大一次：调「放大倍率」，采样器必须选 euler；爆显存接分块参数。"
+        "采样中途放大一次：调「放大倍率」，采样器必须选 euler；内置满分辨率分块（默认自动防换页）。"
     )
 
     @classmethod
@@ -1376,15 +1519,6 @@ class BanZhang_SelfLiftProgressive:
                     "tooltip": "提升一结束就把放大模型搬回 CPU，把显存让给满分辨率阶段；"
                                "单级只有这一次提升，用完整块丢弃（内存也释放）。",
                 }),
-                "满分辨率分块参数": (_H3_SPATIAL_PARAM, {
-                    "tooltip": (
-                        "连接「H3 终极放大参数」的「空间分块参数」后，满分辨率收尾改为"
-                        "逐步同步分块（与「MMH3 终极放大」同一套分块机制，显存峰值≈单块）。\n"
-                        "不连 = 整幅收尾（原行为）。\n"
-                        "注意：分块收尾要求 keyframe 与画布同网格，否则采样开始时直接报错；"
-                        "分块之间没有跨块注意力，跨块物体一致性会略降。"
-                    ),
-                }),
                 "音频透传": ("BOOLEAN", {
                     "default": True,
                     "label_on": "透传（保留一采音频）",
@@ -1392,6 +1526,23 @@ class BanZhang_SelfLiftProgressive:
                     "tooltip": (
                         "开启 = 输出保留一采的原始音频，放大阶段只重画视频（推荐，音色不漂移）。\n"
                         "关闭 = 音频随画面一起重新采样。"
+                    ),
+                }),
+                # —— 内置满分辨率分块放在末尾：老存档前 5 个控件位置不变，打开零错位 ——
+                "满分辨率分块": (_TILE_MODE_CHOICES, {
+                    "default": _TILE_MODE_AUTO,
+                    "tooltip": (
+                        "放大后满分辨率收尾的显存策略（与「🎯 SelfLift 多级渐进」同一套）。\n"
+                        "\n"
+                        "【自动（按显存智能规划）】← 推荐默认\n"
+                        "  显存够 → 整幅纯 GPU 收尾（无接缝，画质最好）；\n"
+                        "  显存紧 → 优先自动时间分块，单段仍超预算再自动叠 2~16 块空间分块防 CPU 换页。\n"
+                        "\n"
+                        "【关（整幅收尾）】\n"
+                        "  不切空间块，跨块一致性最好。\n"
+                        "\n"
+                        "【2 / 4 / 8 / 16 块】\n"
+                        "  手动指定空间分块数；块越多越省显存，但每步前向次数更多。"
                     ),
                 }),
             },
@@ -1402,7 +1553,7 @@ class BanZhang_SelfLiftProgressive:
     CATEGORY = "👨‍🏫班长/MiniMax H3"
 
     def apply(self, 模型, 过渡步数=4, 放大倍率=1.5, latent放大模型=None,
-              放大后卸载=True, 音频透传=True, 满分辨率分块参数=None):
+              放大后卸载=True, 音频透传=True, 满分辨率分块=_TILE_MODE_AUTO):
         if latent放大模型 is None:
             latent放大模型 = _lifter.default_model()
         lifter = _lifter.make_lifter(latent放大模型, 放大后卸载)
@@ -1411,15 +1562,25 @@ class BanZhang_SelfLiftProgressive:
                 "🎯 SelfLift 渐进提升：没有可用的 H3 latent 放大模型。"
                 "请把模型文件放入 models/latent_upscale_models 目录后刷新。")
 
+        # 与「🎯 SelfLift 多级渐进」同口径：自动=0 / 关=None / N=手动块数
+        if not isinstance(满分辨率分块, str) or 满分辨率分块 not in _TILE_MODE_CHOICES:
+            满分辨率分块 = _TILE_MODE_AUTO
+        n_tiles = _tile_choice_to_n(满分辨率分块)
+        spatial_params = None
+        if n_tiles is not None:
+            spatial_params = {"tw": 40, "th": 40, "ol_w": 8, "ol_h": 8,
+                              "fw": 8, "fh": 8, "mt": 24, "feather": 4,
+                              "n_tiles": n_tiles}
+
         patched = 模型.clone()
-        if 满分辨率分块参数 is not None:
+        if spatial_params is not None:
             # 分块收尾要用：全局坐标注入 wrapper 必须在采样准备前挂好
             #（wrapper 列表在采样开始时快照进 model_options，中途补挂不生效）。
             _install_tile_pos(patched)
         patched.add_wrapper_with_key(
             comfy.patcher_extension.WrappersMP.SAMPLER_SAMPLE,
             _WRAPPER_KEY,
-            _SelfLiftProgressive(过渡步数, 放大倍率, lifter, 满分辨率分块参数,
+            _SelfLiftProgressive(过渡步数, 放大倍率, lifter, spatial_params,
                                  audio_passthrough=音频透传),
         )
         return (patched,)
@@ -1963,8 +2124,12 @@ class _SelfLiftMultiStage:
                 log.warning("[班长SelfLift·多级] 第 %d 段短边 %dpx 低于 H3 训练分布下限 384，"
                             "这一段决定最终细节，画质可能受影响（仅提示，不影响运行）",
                             min_idx + 1, min_px)
-        # 护栏②：网格取整后实际倍率偏离设定值
+        # 护栏②：网格取整后实际倍率偏离设定值 & 大幅偏离训练倍率提醒
         for i, r in enumerate(ratios):
+            if r > 1.75:
+                log.warning("[班长SelfLift·多级] 第 %d 次提升倍率 %.3f 明显高于学习式放大模型"
+                            "训练档位 1.5×，外推可能带来伪影或锐度下降（建议留空自动 1.5）",
+                            i + 1, r)
             real = max(grids[i + 1][0] / grids[i][0], grids[i + 1][1] / grids[i][1])
             if abs(real - r) / r > 0.10:
                 log.warning("[班长SelfLift·多级] 第 %d 次提升的实际倍率 %.3f 与设定 %.3f 偏差超 10%%"
@@ -2043,95 +2208,99 @@ class _SelfLiftMultiStage:
                     i, steps, start, total_steps, callback,
                     stage_shapes, t, None if last else (H, W), sink)
 
+                if i == 0:
+                    stage_noise = _hand_off(noise0, device)
+                    stage_latent = _hand_off(latent0, device)
+                else:
+                    stage_noise, stage_latent = torch.zeros_like(resume_pack), resume_pack
+                    if mask_streams is not None:
+                        # 音频有保留区时，resume_pack 里的内嵌噪声会被当成预测残差
+                        # → 噪声水平逐段漂移、音频发闷破损（与单级同一口径）
+                        stage_noise, stage_latent = _resume_pack_with_pure_audio(
+                            resume_pack, audio_anchor, float(sigmas[start]))
+
                 conds_i = None
                 if original_conds is not None:
                     conds_i = {k: [c.copy() for c in v] for k, v in original_conds.items()}
                     for key in ("positive", "negative"):
                         if key in conds_i:
                             conds_i[key] = _resize_keyframes(conds_i[key], h_i, w_i)
-                    if i > 0:
-                        # 中间段不能走 inner_sample：它会对非零 latent 再乘一次音频系数。
-                        # 这里自己处理条件，再直接交给原生的 sampler.sample。
-                        conds_i = comfy.samplers.process_conds(
-                            model, noise, conds_i, device, latent_image=None,
-                            denoise_mask=mask_i, seed=seed, latent_shapes=stage_shapes)
+                    # 各段（含首段 i == 0）统一绕过 guider.inner_sample：外层 CFGGuider 已在
+                    # 入口对非零 latent 做过 process_latent_in（音频 ×audio_scale），首段再走
+                    # inner_sample 会对非零音频（如二采/重绘）二次缩放成 audio_scale² → 爆音。
+                    # 这里自己按本段网格执行 process_conds，再直接交给 executor / 分块采样。
+                    conds_i = comfy.samplers.process_conds(
+                        model, stage_noise if i == 0 else noise, conds_i, device,
+                        latent_image=stage_latent if i == 0 else None,
+                        denoise_mask=mask_i, seed=seed, latent_shapes=stage_shapes)
                 model.latent_shapes = stage_shapes
                 if conds_i is not None:
                     guider.conds = conds_i
+                # 为本段浅拷贝 extra_args 并同步 sample_sigmas，避免与外层共享字典串扰
+                stage_sigmas = sigmas[start:end + 1]
+                stage_extra_args = dict(extra_args)
+                _smo = stage_extra_args.get("model_options")
+                _smo = dict(_smo) if isinstance(_smo, dict) else {}
+                _sto = _smo.get("transformer_options")
+                _sto = dict(_sto) if isinstance(_sto, dict) else {}
+                _sto["sample_sigmas"] = stage_sigmas
+                _smo["transformer_options"] = _sto
+                stage_extra_args["model_options"] = _smo
                 try:
-                    if i == 0:
-                        out = guider.inner_sample(
-                            _hand_off(noise0, device), _hand_off(latent0, device), device,
-                            sampler_obj, sigmas[start:end + 1], mask_i, cb,
-                            disable_pbar, seed, latent_shapes=stage_shapes)
+                    # 每段均按真实 (h_i, w_i, t) 动态体检显存，防止中间大网格或末段静默换页。
+                    big_grid = (h_i >= H and w_i >= W)
+                    stage_need = _dynamic_headroom_bytes(h_i, w_i, t, device)
+                    if i > 0 or big_grid:
+                        comfy.model_management.soft_empty_cache()
+                        _ensure_highres_headroom(guider.model_patcher, device, need=stage_need)
+                    # 末段/大网格走用户配置的时间+空间策略；中间段若也超显存则自动防换页兜底。
+                    if big_grid:
+                        time_segs, tiling = _auto_plan_anti_paging(
+                            h_i, w_i, t, int(audio_shape[-1]), device,
+                            spatial_params=self.spatial_params,
+                            time_mode=self.time_mode,
+                            chunk_frames=self.chunk_frames,
+                            overlap_frames=self.overlap_frames,
+                            allow_auto_spatial=False,
+                            tag=f"[班长SelfLift·多级·第{i + 1}段]")
                     else:
-                        _ensure_highres_headroom(guider.model_patcher, device)
-                        stage_noise, stage_latent = torch.zeros_like(resume_pack), resume_pack
-                        if mask_streams is not None:
-                            # 音频有保留区时，resume_pack 里的内嵌噪声会被当成预测残差
-                            # → 噪声水平逐段漂移、音频发闷破损（与单级同一口径）
-                            stage_noise, stage_latent = _resume_pack_with_pure_audio(
-                                resume_pack, audio_anchor, float(sigmas[start]))
-                        # 末段（满尺寸网格）省显存：**时间分块是主手段**，空间块退居
-                        # 第二维、只在显式指定块数（2/4/8/16）时才叠加。
-                        # 前面各段都在缩小网格上跑，用不着分块。
-                        big_grid = (h_i >= H and w_i >= W)
-                        time_segs = None
-                        if self.time_mode != _TIME_MODE_OFF and big_grid:
-                            free_bytes = (comfy.model_management.get_free_memory(device)
-                                          if self.time_mode == _TIME_MODE_AUTO else None)
-                            time_segs = _plan_temporal_segs(
-                                t, int(audio_shape[-1]), self.time_mode,
-                                self.chunk_frames, self.overlap_frames,
-                                h_i, w_i, free_bytes)
-                        tiling = None
-                        # 分块保护的是「网格最大的那一级」：标准渐进（越采越大）里就是末段；
-                        # 前段放大的用法（倍率 < 1）里峰值反而在前面某段，只守末段会 OOM。
-                        if self.spatial_params is not None and big_grid:
-                            # n_tiles=0（智能档）才需要读显存；手动档不白跑一次 NVML。
-                            n_manual = self.spatial_params.get("n_tiles")
-                            if time_segs is not None and n_manual == 0:
-                                # 时间分块已经接管显存，自动档不再叠空间块：两条轴都
-                                # 自动切等于切两次，每步前向次数相乘、耗时线性涨。
-                                log.info("[班长SelfLift·时间] 时间分块已生效，"
-                                         "「满分辨率分块」自动档本次不叠加"
-                                         "（要二维分块请手动指定 2/4/8/16 块）")
-                            else:
-                                tiling = _plan_fullres_tiling(
-                                    self.spatial_params, h_i, w_i,
-                                    n_tiles_manual=n_manual,
-                                    free_bytes=(comfy.model_management.get_free_memory(device)
-                                                if n_manual == 0 else None),
-                                    t_frames=t)
-                        if tiling is not None or time_segs is not None:
-                            if tiling is not None:
-                                t_axis, t_starts, t_size, t_ov, t_fe = tiling
-                                _validate_tiling_keyframes(guider, h_i, w_i)
-                                desc = (f"长边={t_axis} 共{len(t_starts)}块 "
-                                        f"tile={t_size}格 overlap={t_ov} 羽化={t_fe}")
-                                if time_segs is not None:
-                                    desc = f"时间 {len(time_segs)} 段 × 空间（{desc}）"
-                            else:
-                                # 纯时间分块：空间上只有一块（整幅），不注入坐标偏移
-                                t_axis, t_starts, t_size, t_ov, t_fe = "H", [0], h_i, 0, 0
-                                desc = f"时间 {len(time_segs)} 段（空间整幅）"
-                            log.info(
-                                "[班长SelfLift·多级] 第 %d 段改为逐步同步分块：%s"
-                                "（画布 %d格×%d格 / %dpx×%dpx）",
-                                i + 1, desc, h_i, w_i, w_i * 16, h_i * 16)
-                            # 与 KSAMPLER.sample 同口径的入口加噪：CONST 下
-                            # noise_scaling(σ, 0, latent) = (1-σ)·latent，恰好还原续跑状态
-                            x0_state = ms.noise_scaling(
-                                sigmas[start], stage_noise, stage_latent, False)
-                            out = _sample_tiled_highres(
-                                guider, model, sigmas[start:end + 1], extra_args, cb,
-                                x0_state, stage_latent, stage_noise, mask_i,
-                                stage_shapes, t_axis, t_starts, t_size, t_ov, t_fe,
-                                h_i, w_i, step_offset=start, total_steps=total_steps,
-                                disable_pbar=disable_pbar, temporal_segs=time_segs)
+                        time_segs, tiling = _auto_plan_anti_paging(
+                            h_i, w_i, t, int(audio_shape[-1]), device,
+                            spatial_params=None,
+                            time_mode=_TIME_MODE_AUTO,
+                            chunk_frames=self.chunk_frames,
+                            overlap_frames=self.overlap_frames,
+                            allow_auto_spatial=True,
+                            tag=f"[班长SelfLift·多级·第{i + 1}段]")
+                    if tiling is not None or time_segs is not None:
+                        if tiling is not None:
+                            t_axis, t_starts, t_size, t_ov, t_fe = tiling
+                            _validate_tiling_keyframes(guider, h_i, w_i)
+                            desc = (f"长边={t_axis} 共{len(t_starts)}块 "
+                                    f"tile={t_size}格 overlap={t_ov} 羽化={t_fe}")
+                            if time_segs is not None:
+                                desc = f"时间 {len(time_segs)} 段 × 空间（{desc}）"
                         else:
-                            out = executor(guider, sigmas[start:end + 1], extra_args, cb,
-                                           stage_noise, stage_latent, mask_i, disable_pbar)
+                            # 纯时间分块：空间上只有一块（整幅），不注入坐标偏移
+                            t_axis, t_starts, t_size, t_ov, t_fe = "H", [0], h_i, 0, 0
+                            desc = f"时间 {len(time_segs)} 段（空间整幅）"
+                        log.info(
+                            "[班长SelfLift·多级] 第 %d 段改为逐步同步分块：%s"
+                            "（画布 %d格×%d格 / %dpx×%dpx）",
+                            i + 1, desc, h_i, w_i, w_i * 16, h_i * 16)
+                        # 与 KSAMPLER.sample 同口径的入口加噪：CONST 下
+                        # noise_scaling(σ, noise, latent) = σ·noise + (1-σ)·latent
+                        x0_state = ms.noise_scaling(
+                            stage_sigmas[0], stage_noise, stage_latent, False)
+                        out = _sample_tiled_highres(
+                            guider, model, stage_sigmas, stage_extra_args, cb,
+                            x0_state, stage_latent, stage_noise, mask_i,
+                            stage_shapes, t_axis, t_starts, t_size, t_ov, t_fe,
+                            h_i, w_i, step_offset=start, total_steps=total_steps,
+                            disable_pbar=disable_pbar, temporal_segs=time_segs)
+                    else:
+                        out = executor(guider, stage_sigmas, stage_extra_args, cb,
+                                       stage_noise, stage_latent, mask_i, disable_pbar)
                 finally:
                     guider.conds = saved_conds
                     model.latent_shapes = saved_shapes
@@ -2148,6 +2317,7 @@ class _SelfLiftMultiStage:
                 # 3D 时间感受野（半径≈75 帧）被切碎 —— 运动剧烈的区域在时间片
                 # 边界帧会出现果冻状形变 / 蠕动（时间片越小、提升次数越多越明显）。
                 # 4GB 可把末级提升的片长从 34 帧抬到 68 帧：边界数减半、融合带加倍。
+                comfy.model_management.soft_empty_cache()
                 _ensure_highres_headroom(guider.model_patcher, device,
                                          need=4 * 1024 ** 3)
                 resume_pack = self._transition(
@@ -2430,6 +2600,16 @@ class BanZhang_SelfLiftSampler:
                 "🎯 H3 放大采样器：需要 MiniMax H3 的嵌套 latent（视频+音频），"
                 "请接 CSGlide 的「潜空间」输出")
         shapes = [tuple(t.shape) for t in latent_image.unbind()]
+        if len(shapes) >= 1 and len(shapes[0]) == 5:
+            _v_t, _v_h, _v_w = shapes[0][2], shapes[0][3], shapes[0][4]
+            _dev = comfy.model_management.get_torch_device()
+            _free_now = comfy.model_management.get_free_memory(_dev)
+            _act_est = _estimate_activation_bytes(_v_h, _v_w, _v_t)
+            log.info(
+                "[班长SelfLift·采样器] 入口体检：画布 %dx%d（%d×%d格，T=%d）| "
+                "整幅激活估算 %.2fGB | 当前空闲显存 %.2fGB",
+                _v_w * 16, _v_h * 16, _v_w, _v_h, _v_t,
+                _act_est / 1024 ** 3, _free_now / 1024 ** 3)
 
         ms = 模型.get_model_object("model_sampling")
         total_steps = int(步数)

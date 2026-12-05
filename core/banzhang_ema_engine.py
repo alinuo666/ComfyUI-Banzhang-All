@@ -340,7 +340,7 @@ def _make_infer(net):
 # ------------------------------------------------------------------ 流式插帧
 
 def stream_interpolate(frames_iter, total_in: int, multiplier: int, fp16: bool,
-                       sink, progress=None) -> None:
+                       sink, progress=None) -> int:
     """流式插帧入口，签名与 RIFE 引擎保持一致，节点层可无差别调用。"""
     try:
         rounds = rounds_for(multiplier)
@@ -348,9 +348,10 @@ def stream_interpolate(frames_iter, total_in: int, multiplier: int, fp16: bool,
         raise EMAVFIError(str(exc)) from None
 
     net = load_model()
-    _stream(frames_iter, total_in, rounds, sink, _make_infer(net),
-            fp16=False, progress=progress)      # 固定单精度，理由见文件头
+    cuts = _stream(frames_iter, total_in, rounds, sink, _make_infer(net),
+                   fp16=False, progress=progress)      # 固定单精度，理由见文件头
     free_cache()
+    return cuts
 
 
 __all__ = ["EMAVFIError", "ensure_model", "load_model", "model_path", "stream_interpolate"]

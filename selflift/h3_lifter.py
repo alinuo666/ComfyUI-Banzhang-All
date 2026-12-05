@@ -24,7 +24,7 @@ _NONE = "none"
 
 def _module():
     # 延迟导入：这个模块定义了整套 3D 网络，不必在 SelfLift 节点注册时就拉起来
-    from .. import banzhang_h3_latent_upscaler_3d as up
+    from ..nodes import banzhang_h3_latent_upscaler_3d as up
     return up
 
 

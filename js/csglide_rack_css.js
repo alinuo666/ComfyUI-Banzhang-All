@@ -14,32 +14,22 @@ import { CUR_SEG, CUR_SEG_DIM } from "./csglide_film.js";
 
 export const RACK_CSS = `
 .gmr.drop-active { outline:2px dashed var(--h3-accent); outline-offset:-3px; }
-.gmr-bar { display:flex; align-items:center; }
-/* 右下角清空钮：苹果质感——半透明毛玻璃底盘 + inset 高光描边 + 分层投影，
-   叉由两条细杆绘制（比字体字符更利落、不随字体变形），悬停填 Apple Red。 */
 .gmr { position:relative; }
-.gmr button.gmr-clear { position:absolute; right:8px; bottom:8px; z-index:6;
-  width:26px; height:26px; padding:0; border:0; border-radius:50%; cursor:pointer;
-  display:flex; align-items:center; justify-content:center;
-  background:rgba(255,255,255,.07);
-  -webkit-backdrop-filter:blur(10px) saturate(180%);
-  backdrop-filter:blur(10px) saturate(180%);
-  box-shadow:inset 0 .5px 0 rgba(255,255,255,.16),
-             inset 0 0 0 .5px rgba(255,255,255,.10),
-             0 1px 2px rgba(0,0,0,.34), 0 4px 12px rgba(0,0,0,.26);
-  color:rgba(255,255,255,.62);
-  transition:background .18s cubic-bezier(.25,.8,.25,1), color .18s cubic-bezier(.25,.8,.25,1),
-             box-shadow .18s cubic-bezier(.25,.8,.25,1), transform .14s cubic-bezier(.25,.8,.25,1); }
-.gmr button.gmr-clear::before, .gmr button.gmr-clear::after {
-  content:""; position:absolute; left:50%; top:50%;
-  width:11px; height:1.6px; border-radius:2px; background:currentColor;
-  transition:background .18s cubic-bezier(.25,.8,.25,1); }
-.gmr button.gmr-clear::before { transform:translate(-50%,-50%) rotate(45deg); }
-.gmr button.gmr-clear::after  { transform:translate(-50%,-50%) rotate(-45deg); }
-.gmr button.gmr-clear:hover { color:#fff; background:rgba(255,59,48,.92);
-  box-shadow:inset 0 .5px 0 rgba(255,255,255,.34),
-             0 2px 6px rgba(255,59,48,.40), 0 6px 16px rgba(255,59,48,.28); }
-.gmr button.gmr-clear:active { transform:scale(.9); background:rgba(255,59,48,.78); }
+/* 顶栏固定吸顶：素材很多向下滚动时，本段指示 / 排序 / 帧率 / 音频 / 一键清空始终停在顶部不动。
+   .gcast 自带 padding:10px，这里用 top:-10px + 负左右/上外边距严丝合缝贴齐滚动容器顶端，
+   实色背景完全遮住下方滚过的缩略图卡片，不改动 DOM 滚动容器结构。 */
+.gmr-bar {
+  display:flex; align-items:center; flex-wrap:nowrap; flex:none;
+  position:sticky; top:-10px; z-index:6;
+  margin:-10px -10px 0 -10px; padding:10px 10px 8px 10px;
+  background:var(--h3-bg);
+  border-bottom:1px solid rgba(255,255,255,.06);
+}
+.gmr-bar .gmr-mini { white-space:nowrap; flex:none; }
+.gmr-bar .gmr-clear-btn { margin-left:6px; }
+.gmr-bar .gmr-clear-btn:hover {
+  color:#ff6b6b; border-color:rgba(255,89,89,.75); background:rgba(255,59,48,.12);
+}
 /* 图片槽位不再固定 9 列：按数量流式换行。整格按 1.5× 放大（64→96 宽、48→72 高）
    ——媒体架是独立素材区，原来 64×48 的格子连缩略图都看不清。宽高必须同倍放大：
    缩略图是 width:100% + object-fit:contain，只放大宽会让高继续卡住横图的显示尺寸。 */

@@ -56,25 +56,28 @@ export function mountBoardLane(opts) {
   };
   const pxOf = (f) => (opts.pxOf ? opts.pxOf(f) : 0);
   const ppf = () => Math.max(0, pxOf(1) - pxOf(0));
-  /* 画布缩放：屏幕像素 / DOM 局部像素。film.js 自家拖动一律除 scale，
-     这里同款——不除的话缩放≠1 时锚跑得比鼠标快几倍（用户报「不跟手」）。 */
-  const screenScale = () => {
+  /* 画布缩放：屏幕像素 / DOM 局部像素。单次读取 rect，供拖锚开始时一次性缓存，避免每帧同步回流。 */
+  const dragSnap = () => {
     const r = lane.getBoundingClientRect();
-    return lane.clientWidth && r.width ? r.width / lane.clientWidth : 1;
+    const cw = lane.clientWidth || 0;
+    const scale = (cw && r.width) ? (r.width / cw) : 1;
+    return { left: r.left, scale, maxLeft: Math.max(0, cw - 48) };
   };
   /* 缩略图 48px 宽，视觉位置夹在 lane 内，尾锚不探出节点框；
      时间标签仍显示真实 at，中间区域位置精确。 */
-  const visLeft = (at) => Math.max(0, Math.min(pxOf(at), lane.clientWidth - 48));
+  const visLeft = (at, cachedMaxLeft) => {
+    const cap = (typeof cachedMaxLeft === "number") ? cachedMaxLeft : Math.max(0, lane.clientWidth - 48);
+    return Math.max(0, Math.min(pxOf(at), cap));
+  };
   const frameAtX = (x) => {
     const k = ppf();
     return k ? Math.round((x - pxOf(0)) / k) : 0;
   };
-  /* clientX → 帧：减轨道左缘、除画布缩放，只在这里做一次，锚模块不碰尺子内部。
-     落点（onDrop）与拖锚（bz_board_anchor.js）必须同一个基准，否则「拖到的位置」
-     和「换算出的帧号」差一个左缘偏移。屏幕像素不除 scale 的话，缩放≠1 时
-     锚跑得比鼠标快几倍、一拖就撞尾（用户报「不跟手、跑出节点框」的根因）。 */
-  const frameAtClientX = (cx) =>
-    frameAtX((cx - lane.getBoundingClientRect().left) / screenScale());
+  /* clientX → 帧：减轨道左缘、除画布缩放（仅读 1 次 rect；拖动中传 snap 零回流）。 */
+  const frameAtClientX = (cx, snap) => {
+    const s = snap || dragSnap();
+    return frameAtX((cx - s.left) / s.scale);
+  };
   const clampAt = (a) => Math.max(0, Math.min(Math.max(0, totalOf() - 1), Math.round(a)));
   const fmt = (fr) => {
     const s = Math.max(0, fr) / fpsOf();
@@ -137,7 +140,7 @@ export function mountBoardLane(opts) {
     lane.querySelectorAll(".bzsb-anchor").forEach((n) => n.remove());
     hint.style.display = entries.length ? "none" : "";
     const ctx = {
-      pxOf, fmt, imgUrl, fullUrl, ppf, clampAt, frameAtClientX, save, visLeft,
+      pxOf, fmt, imgUrl, fullUrl, ppf, clampAt, frameAtClientX, save, visLeft, dragSnap,
       del: (ent) => {
         const i = entries.indexOf(ent);
         if (i >= 0) entries.splice(i, 1);

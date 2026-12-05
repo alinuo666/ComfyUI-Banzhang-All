@@ -161,6 +161,11 @@ def _apply_patch():
         def _patched_common_ksampler(model, seed, steps, cfg, sampler_name, scheduler, positive, negative, latent,
                                      denoise=1.0, disable_noise=False, start_step=None, last_step=None,
                                      force_full_denoise=False, sigmas=None):
+            from .core.h3_multi_swap import ref_binding
+
+            if any(ref_binding.CONDITION_KEY in options for _, options in positive):
+                model, positive = ref_binding.prepare_sampling(model, positive)
+
             latent_image = latent["samples"]
             latent_image = comfy.sample.fix_empty_latent_channels(model, latent_image, latent.get("downscale_ratio_spacial", None), latent.get("downscale_ratio_temporal", None))
 

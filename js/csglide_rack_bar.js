@@ -13,10 +13,10 @@ export function installBar(ui) {
 
   /* ---- 一键清空：移除媒体架里的全部素材（图片/视频/音频）。只清素材，
      不碰设置类状态；与导演台原「一键清空」同一语义：一次点击即生效，不弹确认。
-     小圆形红叉钮，固定在面板右下角。 ---- */
-  const bClear = el("button", "gmr-clear");
-  bClear.setAttribute("aria-label", "清空所有素材");
-  bClear.title = "清空所有素材：图片、视频、音频";
+     放在顶部固定栏内，原右下角悬浮圆叉已移除。 ---- */
+  const bClear = el("button", "gmr-mini gmr-clear-btn", "一键清空");
+  bClear.setAttribute("aria-label", "一键清空所有素材");
+  bClear.title = "一键清空所有素材：图片、视频、音频";
   bClear.onclick = () => {
     st.slots.images = [];
     st.slots.videos = [];

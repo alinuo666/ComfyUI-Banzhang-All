@@ -70,6 +70,63 @@ def prompt_fingerprint(prompt: Any) -> str:
     return digest(_strip_runtime_keys(prompt))
 
 
+def executable_link(value):
+    """与当前 ComfyUI 提交图的连接类型一致，数组控件由前端显式包成值。"""
+    return (isinstance(value, list) and len(value) == 2
+            and isinstance(value[0], str) and type(value[1]) is int and value[1] >= 0)
+
+
+def _normalize_first_stage_inputs(class_type, inputs):
+    # ComfyUI 校验会把 FLOAT 控件收到的整数原地转成浮点。复用核验发生在校验前，
+    # 写档发生在校验后。两边按实际端口类型取同一种数值表示，已签名档保持原格式。
+    from nodes import NODE_CLASS_MAPPINGS
+    from comfy_api.internal import _ComfyNodeInternal
+    from comfy_api.latest import _io
+    from comfy_execution.graph import get_input_info
+
+    numeric_keys = [name for name, value in inputs.items() if type(value) is int]
+    node_class = NODE_CLASS_MAPPINGS.get(class_type)
+    if node_class is None or not numeric_keys:
+        return
+    schema = node_class.INPUT_TYPES()
+    if issubclass(node_class, _ComfyNodeInternal):
+        schema, _, _ = _io.get_finalized_class_inputs(schema, inputs)
+    for name in numeric_keys:
+        input_type, category, _ = get_input_info(node_class, name, schema)
+        if input_type == "FLOAT" and category in ("required", "optional"):
+            inputs[name] = float(inputs[name])
+
+
+def first_stage_signature(prompt, source, project_inputs):
+    """由一采潜空间的真实出处反推全部上游，只比较执行数据。"""
+    if not isinstance(prompt, dict) or not executable_link(source):
+        raise TicketError("无法确认一采潜空间的真实出处")
+    visiting = set()
+    signatures = {}
+
+    def visit(nid):
+        if nid in visiting:
+            raise TicketError("一采上游存在循环连线：#%s" % nid)
+        if nid in signatures:
+            return
+        entry = prompt.get(nid)
+        if not isinstance(entry, dict) or not isinstance(entry.get("inputs"), dict) or not entry.get("class_type"):
+            raise TicketError("一采上游节点 #%s 未进入可校验的执行图" % nid)
+        visiting.add(nid)
+        inputs = dict(entry["inputs"])
+        for value in inputs.values():
+            if executable_link(value):
+                visit(value[0])
+        class_type = entry["class_type"]
+        _normalize_first_stage_inputs(class_type, inputs)
+        supplemental = project_inputs(class_type, inputs)
+        signatures[nid] = digest([class_type, inputs, supplemental])
+        visiting.remove(nid)
+
+    visit(source[0])
+    return {"version": 1, "digest": digest([1, source, signatures]), "nodes": signatures}
+
+
 @dataclass(frozen=True)
 class SegmentTicket:
     project_id: str
@@ -294,17 +351,15 @@ def decode_stage(prompt, node_id, max_hops=16):
             break
         nxt = []
         for nid, out_idx in frontier:
-            if nid in seen or nid == me:
+            if nid == me:
                 continue
-            seen.add(nid)
             up = graph.get(nid) or {}
             cls = str(up.get("class_type") or "")
-            if cls in UPSCALE_TYPES:
-                upscales.add(nid)   # 记数但继续往上：三采要数到第二个放大
             if cls in CAST_TYPES:
-                # 导演台是 latent 源头：按输出口序号取基阶段，不必再往上。
+                # 导演台是 latent 源头：同一导演台常同时经条件口(2)与读档口(9/11)连到
+                # 下游放大节点，不能按 nid 去重跳过后续端口，需对所有命中端口取 max。
                 port_base = CAST_PORT_BASE.get(out_idx, 0)
-                if out_idx == 12:
+                if out_idx == 11:
                     try:
                         from .csglide_stage_bus import downstream_latent_stage
                         raw = (up.get("inputs") or {}).get("h3_data") or "{}"
@@ -315,6 +370,11 @@ def decode_stage(prompt, node_id, max_hops=16):
                         port_base = 0
                 base = max(base, port_base)
                 continue
+            if nid in seen:
+                continue
+            seen.add(nid)
+            if cls in UPSCALE_TYPES:
+                upscales.add(nid)   # 记数但继续往上：三采要数到第二个放大
             for value in (up.get("inputs") or {}).values():
                 if isinstance(value, (list, tuple)) and len(value) == 2:
                     nxt.append((str(value[0]), value[1]))

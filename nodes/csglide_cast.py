@@ -88,7 +88,213 @@ def _video_from_file(path):
         return None
 
 
-def _whole_film_latent(cfg, log):
+def _connected_output_slots(prompt, unique_id):
+    """统计本次提交图（hidden.prompt）里下游实际引用了本节点的哪些输出端口序号。
+    无法确定时（如单元测试直接调用）返回 None，调用方按全端口保守处理。"""
+    if not isinstance(prompt, dict) or not prompt or unique_id is None:
+        return None
+    uid = str(unique_id)
+    used = set()
+    for node in prompt.values():
+        if not isinstance(node, dict):
+            continue
+        for v in (node.get("inputs") or {}).values():
+            if isinstance(v, (list, tuple)) and len(v) >= 2 and str(v[0]) == uid:
+                try:
+                    used.add(int(v[1]))
+                except (TypeError, ValueError):
+                    pass
+    return used
+
+
+_CLIP_COND_CACHE_MAX = 16
+_CLIP_COND_CACHE = {}
+_CLIP_COND_ORDER = []
+
+
+def _tensor_fingerprint(t):
+    """极轻量张量指纹（形状 + dtype + 采样均值/首尾元素），避免整张张量做大哈希。"""
+    if not isinstance(t, torch.Tensor):
+        return repr(t)[:64]
+    flat = t.detach().reshape(-1)
+    n = int(flat.numel())
+    if n == 0:
+        return (tuple(t.shape), str(t.dtype), 0)
+    step = max(1, n // 32)
+    sample = flat[::step][:32].float().cpu()
+    return (
+        tuple(t.shape),
+        str(t.dtype),
+        round(float(sample.mean().item()), 6),
+        round(float(sample.std().item()) if sample.numel() > 1 else 0.0, 6),
+        round(float(flat[0].float().item()), 6),
+        round(float(flat[-1].float().item()), 6),
+    )
+
+
+def _cond_inputs_sig(items):
+    """为 minimax_ref_items 或 fl2va images 生成可哈希指纹。"""
+    if not items:
+        return ()
+    out = []
+    for it in items:
+        if isinstance(it, torch.Tensor):
+            out.append(("T", _tensor_fingerprint(it)))
+        elif isinstance(it, dict):
+            pairs = []
+            for k in sorted(it.keys()):
+                v = it[k]
+                if isinstance(v, torch.Tensor):
+                    pairs.append((k, _tensor_fingerprint(v)))
+                elif isinstance(v, (list, tuple)):
+                    pairs.append((k, tuple(_tensor_fingerprint(x) for x in v)))
+                else:
+                    pairs.append((k, str(v)))
+            out.append(("D", tuple(pairs)))
+        else:
+            out.append(("O", str(it)[:64]))
+    return tuple(out)
+
+
+def _clone_cond_for_caller(cond):
+    """浅克隆条件外层 list 与元信息 dict（共享只读 CPU tensor，防止下游原地修改污染缓存）。"""
+    out = []
+    for item in cond:
+        if isinstance(item, (list, tuple)) and len(item) >= 2:
+            t, meta = item[0], item[1]
+            out.append([t, dict(meta) if isinstance(meta, dict) else meta])
+        else:
+            out.append(item)
+    return out
+
+
+def _encode_clip_cached(clip, prompt_str, *, ref_items=None, images=None, log=None):
+    """带 CPU LRU 缓存的 CLIP 文本/多模态条件编码：提示词与参考不变时免加载 15GB 文本编码器。"""
+    patcher_obj = getattr(clip, "patcher", clip)
+    clip_id = id(patcher_obj)
+    key = (
+        clip_id,
+        str(prompt_str or ""),
+        _cond_inputs_sig(ref_items),
+        _cond_inputs_sig(images),
+    )
+    hit = _CLIP_COND_CACHE.get(key)
+    if hit is not None:
+        if key in _CLIP_COND_ORDER:
+            _CLIP_COND_ORDER.remove(key)
+        _CLIP_COND_ORDER.append(key)
+        if log:
+            log("【文本条件缓存】命中缓存（免加载 15GB 文本编码器，跳过重复编码）")
+        return _clone_cond_for_caller(hit)
+
+    if images is not None:
+        tokens = clip.tokenize(prompt_str, images=images)
+    else:
+        tokens = clip.tokenize(prompt_str, minimax_ref_items=ref_items)
+    cond = clip.encode_from_tokens_scheduled(tokens)
+
+    # 将条件张量转存 CPU 备份，避免占用显存
+    cached = []
+    for item in cond:
+        if isinstance(item, (list, tuple)) and len(item) >= 2:
+            t = item[0].detach().to("cpu") if isinstance(item[0], torch.Tensor) else item[0]
+            meta = {}
+            if isinstance(item[1], dict):
+                for mk, mv in item[1].items():
+                    meta[mk] = mv.detach().to("cpu") if isinstance(mv, torch.Tensor) else mv
+            cached.append([t, meta])
+        else:
+            cached.append(item)
+    _CLIP_COND_CACHE[key] = cached
+    _CLIP_COND_ORDER.append(key)
+    while len(_CLIP_COND_ORDER) > _CLIP_COND_CACHE_MAX:
+        old = _CLIP_COND_ORDER.pop(0)
+        _CLIP_COND_CACHE.pop(old, None)
+    return cond
+
+
+def _ensure_imported_cont_archive(clip_meta, dest_path, ref_w, ref_h, vae, audio_vae, ledger, log):
+    """为缺少 .cont.safetensors 的导入视频段（或仅有成片 .mp4 的段）现场 VAE 编码并落盘缓存。"""
+    if vae is None:
+        return False
+    film_path = str(clip_meta.get("film") or "")
+    if not film_path or not os.path.isfile(film_path):
+        return False
+    cid = str(clip_meta.get("id") or "")
+    want_frames = max(22, int(clip_meta.get("frames") or 107))
+    try:
+        frames = _load_video_frames(film_path, 0.0, None, want_frames + 17)
+    except Exception as exc:
+        log("【输出】「整片潜空间」口：读取段 %s 视频失败（%s）。" % (cid, exc))
+        return False
+    if frames is None or int(frames.shape[0]) < 5:
+        return False
+    n = snap_guide_run(min(int(frames.shape[0]), want_frames))
+    if n < 5:
+        n = snap_guide_run(int(frames.shape[0]))
+    if n < 5:
+        return False
+    frames = frames[:n]
+    enc_w = int(ref_w or clip_meta.get("width") or int(frames.shape[2]))
+    enc_h = int(ref_h or clip_meta.get("height") or int(frames.shape[1]))
+    enc_w = max(32, int(round(enc_w / 32.0)) * 32)
+    enc_h = max(32, int(round(enc_h / 32.0)) * 32)
+    if int(frames.shape[2]) != enc_w or int(frames.shape[1]) != enc_h:
+        frames = _resize(frames, enc_w, enc_h, "center")
+
+    log("【输出】「整片潜空间」口：段 %s 无潜空间档（如外部导入视频），正在用 VAE 现编并缓存（%d 帧，%dx%d）…"
+        % (cid, n, enc_w, enc_h))
+    v_lat = vae.encode(frames).detach().to("cpu", dtype=torch.float32).contiguous()
+    tensors = {"video": v_lat}
+
+    if audio_vae is not None:
+        want_a = int(ledger.audio_latent_t(n))
+        vae_sr = int(getattr(audio_vae, "audio_sample_rate", 32000) or 32000)
+        wav = None
+        try:
+            aud = _load_audio(film_path, 0.0, float(n) / 24.0)
+            if isinstance(aud, dict) and aud.get("waveform") is not None:
+                w0 = aud["waveform"]
+                sr0 = int(aud.get("sample_rate") or vae_sr)
+                if sr0 != vae_sr:
+                    w0 = resample_waveform(w0, sr0, vae_sr)
+                if w0.ndim == 2:
+                    w0 = w0.unsqueeze(0)
+                if w0.shape[1] == 1:
+                    w0 = w0.repeat(1, 2, 1)
+                elif w0.shape[1] > 2:
+                    w0 = w0[:, :2, :]
+                if int(w0.shape[-1]) > 0:
+                    wav = w0
+        except Exception:
+            wav = None
+        if wav is None:
+            wav = torch.zeros((1, 2, max(800, int(round((float(n) / 24.0) * vae_sr)))), dtype=torch.float32)
+        try:
+            a_lat = audio_vae.encode({"waveform": wav, "sample_rate": vae_sr})
+            if isinstance(a_lat, dict):
+                a_lat = a_lat.get("samples")
+            a_lat = a_lat.detach().to("cpu", dtype=torch.float32)
+            cur_a = int(a_lat.shape[-1])
+            if cur_a > want_a:
+                a_lat = a_lat[..., :want_a]
+            elif cur_a < want_a:
+                pad = torch.zeros((*a_lat.shape[:-1], want_a - cur_a), dtype=a_lat.dtype)
+                a_lat = torch.cat([a_lat, pad], dim=-1)
+            tensors["audio"] = a_lat.contiguous()
+        except Exception as exc:
+            log("【输出】「整片潜空间」口：段 %s 音频现编失败（%s），改以静音潜空间补齐。" % (cid, exc))
+            tensors["audio"] = torch.zeros((1, 32, 2, want_a), dtype=torch.float32)
+
+    from safetensors.torch import save_file
+    os.makedirs(os.path.dirname(dest_path), exist_ok=True)
+    tmp_path = dest_path + ".tmp"
+    save_file(tensors, tmp_path)
+    os.replace(tmp_path, dest_path)
+    return True
+
+
+def _whole_film_latent(cfg, log, vae=None, audio_vae=None):
     """「整片潜空间」口：把时间轴上**已归档**的段落 latent 按净长裁头拼接。
 
     段落枚举、剪头/尾帧数只认 csglide_chain 的 summary/_clip_spans（帧账唯一
@@ -120,6 +326,11 @@ def _whole_film_latent(cfg, log):
     # 📤 段落调取按它取 .cont / .s2.cont；这里绝不自己判阶段，只在日志和
     # 报错里点名 —— 否则「存的是 s2、拼的是 s1」根本查不出来。
     stage = chain.current_stage(name)
+    from ..banzhang_h3mc_archive import facefix_archive_path, facefix_batch_id
+    batch_request = cfg.get("push_facefix_batch")
+    batch = facefix_batch_id(batch_request.get("id")) if isinstance(batch_request, dict) else ""
+    if batch_request and not batch:
+        raise RuntimeError("整片推送的修脸批次编号无效")
     try:
         doc = chain.summary(name)
     except Exception as e:
@@ -137,7 +348,7 @@ def _whole_film_latent(cfg, log):
             % (len(broken), "、".join(broken)))
         return None
     clips = doc.get("clips") or []
-    if stage == "s3":
+    if stage == "s3" and not batch:
         # 视频三采没有 latent；全片统一选一档，不能逐段混用不同采样阶段。
         for candidate in ("s3", "s2", "s1"):
             if clips and all(os.path.isfile(chain.clip_cont(name, str(c["id"]),
@@ -146,8 +357,11 @@ def _whole_film_latent(cfg, log):
                 stage = candidate
                 break
     stage_label = {"s1": "一采", "s2": "二采", "s3": "三采"}.get(stage, stage)
-    log("【输出】「整片潜空间」口：全片统一按「%s」(%s) 实际潜空间档拼接。"
-        % (stage_label, stage))
+    if not batch:
+        log("【输出】「整片潜空间」口：全片统一按「%s」(%s) 实际潜空间档拼接。"
+            % (stage_label, stage))
+    else:
+        stage_label = "修脸"
     # 顺序真值只有 chain['order']：summary() 按它枚举，面板的 index 也是这个
     # 枚举的 i+1（csglide_chain.lanes），两者同源，不存在「index 与 order
     # 漂移」。把实际拼接顺序逐字写进日志，用户拿它跟轴上一一对即可定位。
@@ -157,6 +371,45 @@ def _whole_film_latent(cfg, log):
             "或重复 id（%s）。先把工程档案顺序修好再推送。"
             % "、".join(order_ids))
         return None
+    batch_takes = {}
+    if batch:
+        if batch_request.get("clips") != order_ids:
+            raise RuntimeError("时间轴分段或顺序已变化，请重新运行全部分段后再推送修脸批次")
+        requested_takes = batch_request.get("takes")
+        if not isinstance(requested_takes, dict):
+            raise RuntimeError("修脸批次缺少已确认的分段版本")
+        for clip_meta in clips:
+            cid = str(clip_meta["id"])
+            take = requested_takes.get(cid)
+            if type(take) is int and take > 0:
+                record = (clip_meta.get("take_params") or {}).get(str(take)) or {}
+                if batch in (record.get("facefix_batches") or {}):
+                    batch_takes[cid] = take
+        missing_batch = [cid for cid in order_ids if cid not in batch_takes]
+        if missing_batch:
+            raise RuntimeError("修脸批次尚未齐档，缺少分段：" + "、".join(missing_batch))
+        log("【输出】整片读取修脸批次 %s（%d 段），按时间轴顺序拼接。" % (batch, len(order_ids)))
+    # 预先探测已有生成段的精确画布宽高，确保为导入视频段现编潜空间时画布 100% 一致
+    ref_w = int(cfg.get("width") or 0)
+    ref_h = int(cfg.get("height") or 0)
+    if not batch:
+        for _c0 in clips:
+            _cid0 = str(_c0["id"])
+            _t0 = max(1, int(_c0.get("current_take") or 1))
+            _p0 = chain.clip_cont(name, _cid0, _t0, stage)
+            if os.path.isfile(_p0):
+                try:
+                    with safe_open(_p0, framework="pt", device="cpu") as _ar0:
+                        _ks0 = _archive_stream_keys(getattr(_ar0, "offset_keys", _ar0.keys)())
+                        if _ks0:
+                            _sh0 = _ar0.get_slice(_ks0[0]).get_shape()
+                            if len(_sh0) == 5:
+                                ref_h = int(_sh0[3]) * 16
+                                ref_w = int(_sh0[4]) * 16
+                                break
+                except Exception:
+                    pass
+
     plan, used, missing = [], [], []
     video_shape = audio_shape = None
     video_dtype = audio_dtype = None
@@ -166,8 +419,10 @@ def _whole_film_latent(cfg, log):
     for c, start, end, trim in chain._clip_spans(clips, chain.transitions_of(name) or {}):
         cid = str(c["id"])
         net = end - start
-        take = max(1, int(c.get("current_take") or 1))
-        path = chain.clip_cont(name, cid, take, stage)
+        take = batch_takes.get(cid) or max(1, int(c.get("current_take") or 1))
+        path = facefix_archive_path(name, cid, take, batch) if batch else chain.clip_cont(name, cid, take, stage)
+        if not batch and not os.path.isfile(path) and vae is not None:
+            _ensure_imported_cont_archive(c, path, ref_w, ref_h, vae, audio_vae, ledger, log)
         try:
             stat = os.stat(path)
         except FileNotFoundError:
@@ -232,6 +487,8 @@ def _whole_film_latent(cfg, log):
         plan.append((path, stat, v_key, h, v_keep, a_key, ah, a_keep))
         used.append("%s(%d帧)" % (cid, net))
     if missing:
+        if batch:
+            raise RuntimeError("修脸批次有分段档案不可用：" + "；".join(missing))
         log("【输出】「整片潜空间」口：拼接中止 —— %d 段不可用（%s）。"
             "请按 chain['order'] 顺序 %s 逐段补齐续拍存档后重新推送。"
             % (len(missing), "；".join(missing), " → ".join(order_ids)))
@@ -282,7 +539,7 @@ def _whole_film_latent(cfg, log):
     return {"samples": out}
 
 
-def _read_stage_latent(name, cid, stage, log):
+def _read_stage_latent(name, cid, stage, log, *, take=0, face_batch=None, input_digest=""):
     """「本段一采/二采潜空间」读档口：按**固定阶段**取本段续拍档。
 
     与「整片潜空间」口的区别：只读本段、阶段写死（s1/s2），不跟时间轴当前
@@ -298,7 +555,22 @@ def _read_stage_latent(name, cid, stage, log):
         return None
     from .. import csglide_chain as chain
     label = "一采" if stage == "s1" else "二采"
-    path = chain.clip_cont_resolve(name, cid, stage)
+    if take:
+        meta = chain.load_clip(name, cid) or {}
+        record = (meta.get("take_params") or {}).get(str(take)) or {}
+        saved = (record.get("first_stage_signature") or {}).get("digest")
+        if not input_digest or input_digest != saved:
+            raise RuntimeError("段 %s 的一采档与提交时核对的输入不一致，请重新运行一采" % cid)
+    if face_batch:
+        from ..banzhang_h3mc_archive import facefix_archive_path
+        path = facefix_archive_path(name, cid, take, face_batch)
+    elif take:
+        path = chain.clip_cont(name, cid, take, stage)
+    else:
+        path = chain.clip_cont_resolve(name, cid, stage)
+    if take and (not path or not os.path.isfile(path)):
+        raise RuntimeError("段 %s 的 take %d 缺少本次指定的%s潜空间" % (
+            cid, take, "修脸" if face_batch else label))
     if not path:
         log("【输出】「本段%s潜空间」口：段 %s 还没有%s续拍档 —— 先跑一轮%s写档。"
             % (label, cid, label, label))
@@ -318,7 +590,7 @@ def _read_stage_latent(name, cid, stage, log):
     samples = (comfy.nested_tensor.NestedTensor(streams)
                if len(streams) >= 2 else streams[0])
     log("【输出】「本段%s潜空间」口：取段 %s 的%s档 %s"
-        % (label, cid, label, os.path.basename(path)))
+        % (label, cid, "修脸" if face_batch else label, os.path.basename(path)))
     return {"samples": samples}
 
 
@@ -1207,7 +1479,7 @@ def _cap_note(track, start, end, audio_cap):
 
 # 留着这套代码是因为它对「2 秒素材配 20 秒片长」那种极端比例仍有意义，
 # 需要时把这里改 True 即可，不影响其他任何逻辑。
-REF_AUDIO_LOOP = False         # 总闸：置 True 才做循环补齐
+REF_AUDIO_LOOP = False         # 总闸：置 True 才做循环补齐（默认关，避免短语音循环多遍导致台词复读/串词）
 REF_AUDIO_LOOP_MAX = 8         # 最多铺这么多遍（1s 素材配 60s 片长会是 60 遍，那是灾难）
 REF_AUDIO_LOOP_FADE = 0.015    # 接缝交叉淡化的长度（秒）
 REF_AUDIO_LOOP_MIN_GAP = 0.10  # 缺口小于这个就不折腾（几毫秒的差没有意义）
@@ -1470,6 +1742,10 @@ def parse_h3_data(raw, *, default_length=124):
         # 整片重绘。与 push_whole 不同：它是**能留在工程里的设置**（整片重绘
         # 是一个独立工作流，不是点一下就完的一次性推送）。
         "push_film_latent": _flag(data.get("push_film_latent")),
+        "resume_first_take": data["resume_first_take"] if type(data.get("resume_first_take")) is int and data["resume_first_take"] > 0 else 0,
+        "resume_face_batch": data.get("resume_face_batch"),
+        "first_input_digest": str(data.get("first_input_digest") or ""),
+        "push_facefix_batch": data.get("push_facefix_batch"),
         # 中枢模板专用标记（AI 制片中枢 build_h3_data 会置 True）：据此区分
         # 「中枢模板跑出来的段」与「手工导演台段」，跳过/启用对应的互斥检查。
         "producer": bool(data.get("producer")),
@@ -1554,6 +1830,10 @@ SEG_KEY_OWNER = {
     "producer":   "submit",
     "push_whole": "submit",
     "push_film_latent": "submit",
+    "resume_first_take": "submit",
+    "resume_face_batch": "submit",
+    "first_input_digest": "submit",
+    "push_facefix_batch": "submit",
 
     # —— 身份：跑哪一段由提交决定，不能跟着库里 state 最后停在哪一段走 ——
     "chain": "submit",
@@ -1768,7 +2048,7 @@ def _fill_empty_words_from_store(cfg, log):
         return False
 
 
-def _resolve_wired_content(cfg, refs, prompt_text, log=None):
+def _resolve_wired_content(cfg, refs, prompt_text, log=None, has_external_media=False):
     """段内容的唯一写入口：接线才生效，断线即空。
 
     词与参考素材不再从面板镜像 / 中央库兜底 —— 连线是它们唯一的来源。
@@ -1781,15 +2061,28 @@ def _resolve_wired_content(cfg, refs, prompt_text, log=None):
     """
     _merge_rack_refs(cfg, refs)
     cfg["prompt"] = str(prompt_text) if prompt_text is not None else ""
-    if not str(cfg["prompt"]).strip():
-        cfg["prompt"] = DEFAULT_SHOT_LINE
-        if log and str(DEFAULT_SHOT_LINE).strip():
-            log("【默认镜头】空输入，已套用默认镜头词 %d 字" % len(DEFAULT_SHOT_LINE))
-    if log:
-        def _n(kind):
-            return len([s for s in (cfg.get(kind) or [])
-                        if isinstance(s, dict) and s.get("file")])
 
+    def _n(kind):
+        return len([s for s in (cfg.get(kind) or [])
+                    if isinstance(s, dict) and (s.get("file") or s.get("asset_file"))])
+
+    _has_slot_media = (
+        bool(has_external_media)
+        or _n("images") > 0 or _n("videos") > 0 or _n("audios") > 0
+        or bool(isinstance(cfg.get("first"), dict)
+                and (cfg["first"].get("file") or cfg["first"].get("asset_file")))
+        or bool(isinstance(cfg.get("last"), dict)
+                and (cfg["last"].get("file") or cfg["last"].get("asset_file")))
+    )
+    if not str(cfg["prompt"]).strip():
+        if not _has_slot_media:
+            cfg["prompt"] = DEFAULT_SHOT_LINE
+            if log and str(DEFAULT_SHOT_LINE).strip():
+                log("【默认镜头】媒体架与文案台均为空，已套用默认镜头词 %d 字"
+                    % len(DEFAULT_SHOT_LINE))
+        elif log:
+            log("【默认镜头】媒体架或首/尾帧已有参考素材，跳过默认镜头词（按空提示词继续）")
+    if log:
         words = str(cfg.get("prompt") or "")
         src = "接线" if (refs or prompt_text is not None) else "未接线"
         log("【本次内容】词 %d 字 / 参考图 %d 张 · 视频 %d 段 · 音频 %d 段 / 来源：%s"
@@ -2555,6 +2848,10 @@ class CSGlideCast:
                     else:
                         ref_items.append({"type": "audio"})
                         audio_note = _cap_note(track, start, end, cap)
+                if ref_audio_t <= 0:
+                    # 该视频实际未送出音频块：同步清除本槽位的 audio 标记（浅拷贝不改外部对象），
+                    # 避免 build_tag_map 仍为它占号导致后续 @音频N 的 <Audio j> 序号错位。
+                    cfg["videos"][vi - 1] = dict(slot, audio=False)
 
             ref_items.append({"type": "video", "data": sample, "timestamps": timestamps})
             ref_blocks.append({"kind": "video_audio" if ref_audio_t else "video",
@@ -2928,14 +3225,36 @@ class CSGlideCast:
                 "nothing new. Shorten the window or lengthen the clip."
                 % (want, frame_count))
 
+        cont_file = str(cont.get("file") or "")
+        auto_prev = False
+        if not cont_file:
+            try:
+                from .. import csglide_chain as _chain
+                _ch_ref = cfg.get("chain") or {}
+                _nm = str(_ch_ref.get("name") or "").strip()
+                _cid = str(_ch_ref.get("clip") or "").strip()
+                if _nm and _cid:
+                    _ord = list((_chain.load_chain(_nm) or {}).get("order") or [])
+                    if _cid in _ord and _ord.index(_cid) > 0:
+                        _prev = _chain.load_clip(_nm, _ord[_ord.index(_cid) - 1]) or {}
+                        _pf = str(_prev.get("film") or "")
+                        if _pf and os.path.isfile(_pf):
+                            cont_file = _pf
+                            auto_prev = True
+                            _log("延续（文件）：自动承接左侧段成片 %s" % os.path.basename(_pf))
+            except Exception:
+                pass
+        if not cont_file:
+            return None, 0, None
+
         # a little slack, then snap down and keep the TAIL - a window that lands
         # between source frames can come back one short or one long, and either
         # way the run must finish on the previous clip's last frame
         # by position, so the run really does finish on the clip's last frame -
         # falls back to the timestamp path for anything not at FPS
-        frames = _load_video_tail(cont["file"], want + 17, cont["start"])
+        frames = _load_video_tail(cont_file, want + 17, cont.get("start", 0.0))
         if frames is None:
-            frames = _load_video_frames(cont["file"], cont["start"], cont["end"], want + 17)
+            frames = _load_video_frames(cont_file, cont.get("start", 0.0), cont.get("end"), want + 17)
         # Snap LAST. It used to be min(snap(available), want), which returns
         # `want` untouched whenever want is the smaller of the two - and want
         # comes from the browser's window, which on mkv can round to 23 or 24
@@ -2947,7 +3266,7 @@ class CSGlideCast:
         if n < MIN_REF_FRAMES:
             raise ValueError(
                 "H3 Studio: %s gave only %d frames in that window; H3 needs %d. "
-                "Widen the window." % (cont["file"], frames.shape[0], MIN_REF_FRAMES))
+                "Widen the window." % (cont_file, frames.shape[0], MIN_REF_FRAMES))
         frames = frames[-n:]
 
         frames = flatten_exposure(frames, cont["flatten"])
@@ -3001,22 +3320,34 @@ class CSGlideCast:
             # 上限同样要接上：续写音轨和参考音轨走的是同一个音频 VAE，
             # 一样会先撞显存、再撞 latent_dim=2 的分块回退死路。
             cap = ref_audio_limit_seconds(frame_count)
-            track = _load_video_soundtrack(cont["file"], cont["start"], None,
+            audio_start = float(cont.get("start") or 0.0)
+            if auto_prev and audio_start <= 0.0:
+                # 自动承接左侧段成片时，cont["start"] 默认为 0.0；
+                # 必须从视频总时长倒推尾部 n 帧对应的起点，避免错把上一段开头的声音接到本段开头。
+                try:
+                    if av is not None:
+                        with av.open(cont_file) as _c_av:
+                            if _c_av.duration:
+                                _tot_sec = float(_c_av.duration) / float(av.time_base)
+                                audio_start = max(0.0, _tot_sec - (float(n) / float(FPS)))
+                except Exception:
+                    pass
+            track = _load_video_soundtrack(cont_file, audio_start, None,
                                            max_seconds=cap)
             if track is None:
-                _log("延续 %s 无音轨，仅画面" % cont["file"])
+                _log("延续 %s 无音轨，仅画面" % os.path.basename(cont_file))
             else:
                 _got = _trimmed_duration(track)
                 if _got + 1e-6 >= cap:
                     _log("延续 %s 音轨已按上限自动截到 %.1fs"
-                         % (os.path.basename(cont["file"]), _got))
+                         % (os.path.basename(cont_file), _got))
                 audio_latent, audio_rt = None, 0
                 try:
                     audio_latent, audio_rt = self._encode_ref_audio(
-                        audio_vae, track, cont["file"], log=_log,
-                        cache_key=_ref_audio_cache_key(cont["file"], cont["start"], None, cap))
+                        audio_vae, track, cont_file, log=_log,
+                        cache_key=_ref_audio_cache_key(cont_file, audio_start, None, cap))
                 except _RefAudioTooShort as e:
-                    _log("延续 %s 音轨太短，仅画面（%s）" % (cont["file"], e))
+                    _log("延续 %s 音轨太短，仅画面（%s）" % (os.path.basename(cont_file), e))
                 if audio_rt > 0:
                     # anchored at frame 0, so the whole of this clip's audio grid is
                     # available; crop only if the window somehow overruns it
@@ -3026,7 +3357,7 @@ class CSGlideCast:
                     keyframe["audio_latent"] = audio_latent
 
         _log("延续 %d 帧取自 %s @ 帧0%s，重叠 %d"
-             % (n, cont["file"], "（已压平）" if cont["flatten"] > 0 else "", n))
+             % (n, os.path.basename(cont_file), "（已压平）" if cont["flatten"] > 0 else "", n))
         return keyframe, n, frames
 
     def _continuation_latent(self, cfg, vae, cond, latent, width, height,
@@ -3055,6 +3386,7 @@ class CSGlideCast:
             return cond, 0
         # 有承接帧数还不够，轴上得真有上一段可接（第一段当然没有）。
         _has_prev = False
+        _is_first = False
         try:
             _ch = cfg.get("chain") or {}
             _nm = str(_ch.get("name") or "")
@@ -3066,11 +3398,22 @@ class CSGlideCast:
                                   _c0.film_summary)
             if _nm and _ci:
                 _order0 = [str(c) for c in (_c0.load_chain(_nm).get("order") or [])]
-                _has_prev = (_ci in _order0) and _order0.index(_ci) > 0
+                if _ci in _order0:
+                    _idx0 = _order0.index(_ci)
+                    _has_prev = _idx0 > 0
+                    _is_first = _idx0 == 0
+                elif len(_order0) == 0:
+                    _is_first = True
         except Exception:
             _has_prev = False
         if not (cfg.get("cont") or {}).get("latent_file") and not _has_prev:
-            # 用户把承接帧数填成 > 0 = 明确要续接。此时静默「按首段处理」或
+            if _is_first:
+                # 第 1 段物理上不存在“上一段”（如全片仅 1 段或原首段被删后本段升为首段），
+                # 自动将残留的承接帧数归零，按独立首段处理，不再拦停。
+                _log("延续（潜空间）本段是时间轴第 1 段（无上一段可承接）—— "
+                     "已自动将残留承接帧数归零（独立成段）。")
+                return cond, 0
+            # 非首段且承接帧数 > 0 = 明确要续接。此时静默「按首段处理」或
             # 按目录 mtime 猜档，都是拿别的段/别的片的档接上，接缝必然撕裂。
             raise RuntimeError(
                 "H3 导演台：本段承接帧数 %d > 0（明确要续接），但轴上没有上一段、"
@@ -3322,6 +3665,139 @@ class CSGlideCast:
              "本档位始终延续声音——这正是它存在的意义；「延续声音」开关只对文件档生效。"
              % (n, trim))
         return cond, trim
+
+    def _tail_continuation(self, cfg, vae, cond, hd_cond, latent, width, height,
+                           frame_count, head_overlap=0, log=None):
+        """尾锚定向前续拍（零新增参数，由时间轴右侧邻居拓扑自动触发）。
+
+        当当前段右侧紧邻一段已有成片的段落（尤其是时间轴拖入裁切好的外部视频段）
+        且右侧接缝未断链时，自动取右侧段开头 N 帧（17k+5 网格）编码为潜空间，
+        以 resolved_frame_index = frame_count - N 锚定到当前段末尾，并先写潜空间
+        再挂尾遮罩锁死；成片拼接时自动剪掉末尾 N 帧重叠，实现物理级向前无缝接续。
+        """
+        def _log(*a):
+            if log:
+                log(*a)
+
+        chain = cfg.get("chain") or {}
+        name = str(chain.get("name") or "").strip()
+        cid = str(chain.get("clip") or "").strip()
+        if not name or not cid:
+            return cond, hd_cond, 0
+
+        try:
+            from .. import csglide_chain as _chain
+            ch = _chain.load_chain(name) or {}
+            order = list(ch.get("order") or [])
+            if cid not in order:
+                return cond, hd_cond, 0
+            idx = order.index(cid)
+            if idx >= len(order) - 1:
+                try:
+                    _chain.update_clip(name, cid, {"tail_trim_frames": 0})
+                except Exception:
+                    pass
+                return cond, hd_cond, 0
+            next_cid = order[idx + 1]
+            next_meta = _chain.load_clip(name, next_cid) or {}
+        except Exception:
+            return cond, hd_cond, 0
+
+        # 右侧段尚未成片，或右侧接缝已「取消接续」→ 不做尾锚定
+        next_film = str(next_meta.get("film") or "")
+        if not next_film or not os.path.isfile(next_film) or bool(next_meta.get("unlink_prev")):
+            try:
+                _chain.update_clip(name, cid, {"tail_trim_frames": 0})
+            except Exception:
+                pass
+            return cond, hd_cond, 0
+
+        # 读取右侧接缝的承接帧数；若右侧是外部导入锚点段且尚未手设接缝帧数，默认 22 帧
+        raw_tail = next_meta.get("trim_frames")
+        if raw_tail is None or (int(raw_tail or 0) <= 0 and next_meta.get("source") == "imported"):
+            tail_want = 22
+        else:
+            tail_want = int(raw_tail or 0)
+        if tail_want <= 0:
+            try:
+                _chain.update_clip(name, cid, {"tail_trim_frames": 0})
+            except Exception:
+                pass
+            return cond, hd_cond, 0
+
+        max_tail = max(0, int(frame_count) - int(head_overlap or 0) - 17)
+        if max_tail < MIN_REF_FRAMES:
+            _log("向前续拍：当前段剩余可生成帧数不足，跳过尾锚定。")
+            return cond, hd_cond, 0
+
+        want = snap_guide_run(min(tail_want, max_tail))
+        if want < MIN_REF_FRAMES:
+            return cond, hd_cond, 0
+
+        try:
+            frames = _load_video_frames(next_film, 0.0, None, want + 17)
+        except Exception as exc:
+            _log("向前续拍：读取右侧段视频失败（%s），本次不挂尾锚定。" % exc)
+            return cond, hd_cond, 0
+
+        if frames is None or int(frames.shape[0]) < MIN_REF_FRAMES:
+            _log("向前续拍：右侧段可用帧数不足 %d 帧，跳过尾锚定。" % MIN_REF_FRAMES)
+            return cond, hd_cond, 0
+
+        n = snap_guide_run(min(int(frames.shape[0]), want))
+        if n < MIN_REF_FRAMES:
+            return cond, hd_cond, 0
+        frames = frames[:n]
+        frames = _resize(frames, width, height, "center")
+        tail_lat = vae.encode(frames)
+
+        # 空间网格校验，防止画布尺寸不一致触发底层广播报错
+        try:
+            _samples = latent.get("samples")
+            _nested = bool(getattr(_samples, "is_nested", False))
+            _parts = list(_samples.unbind()) if _nested else [_samples]
+            _v = _parts[0]
+            if (int(tail_lat.shape[3]) // 2) * (int(tail_lat.shape[4]) // 2) != (
+                (int(_v.shape[3]) // 2) * (int(_v.shape[4]) // 2)
+            ):
+                raise ValueError("尾锚定潜空间网格与目标画布不匹配")
+
+            # 1) 挂尾锚定关键帧（resolved_frame_index = frame_count - n）
+            guide = {"resolved_frame_index": int(frame_count - n), "latent": tail_lat}
+            kfs = list(cond[0][1].get("minimax_keyframes", []))
+            kfs.append(guide)
+            cond = node_helpers.conditioning_set_values(cond, {"minimax_keyframes": kfs})
+            if hd_cond is not cond and hd_cond is not None:
+                hkfs = list(hd_cond[0][1].get("minimax_keyframes", []))
+                hkfs.append(guide)
+                hd_cond = node_helpers.conditioning_set_values(hd_cond, {"minimax_keyframes": hkfs})
+
+            # 2) 先把尾潜空间逐位写进输入潜空间末尾，再挂 noise_mask 硬钉
+            t_tail = int(tail_lat.shape[2])
+            _T = int(_v.shape[2])
+            if 0 < t_tail < _T:
+                import comfy.nested_tensor as _nt
+                _v[:, :, _T - t_tail:_T].copy_(tail_lat.to(_v.device, dtype=_v.dtype))
+                if _nested:
+                    latent["samples"] = _nt.NestedTensor(_parts) if len(_parts) > 1 else _parts[0]
+                from .banzhang_h3_pin import build_pin_mask
+                latent["noise_mask"] = build_pin_mask(
+                    latent,
+                    head=int(head_overlap or 0) if latent.get("_bz_cont_seeded") else 0,
+                    tail=n,
+                    keep_audio=False,
+                )
+            try:
+                _chain.update_clip(name, cid, {"tail_trim_frames": int(n)})
+            except Exception:
+                pass
+            _log("向前续拍（尾锚定）：已锚定右侧段「%s」开头 %d 帧至本段末尾"
+                 "（resolved_frame_index=%d），拼片时自动裁去尾部 %d 帧重叠。"
+                 % (next_meta.get("name") or next_cid, n, int(frame_count - n), n))
+            return cond, hd_cond, n
+        except Exception as exc:
+            _log("向前续拍（尾锚定）未挂上（%s），本次按常规段生成。" % exc)
+            return cond, hd_cond, 0
 
     # ---------------- 段落档案 ----------------
 
@@ -3898,7 +4374,7 @@ class CSGlideCast:
             self._last_eff_cfg = None
             result = self._do_build(clip, vae, h3_data, audio_vae, first_frame,
                                     last_frame, refs, prompt_text, h3_override,
-                                    prompt=prompt)
+                                    prompt=prompt, unique_id=unique_id)
             # 模型口已置顶：result[2] 仍是潜空间（口号未变），先算 patched model
             # 再拼到元组首。传入 _do_build 合并后的真实 cfg（兼容 h3_override 与 DB 权威）。
             _eff_cfg = getattr(self, "_last_eff_cfg", None)
@@ -3914,7 +4390,7 @@ class CSGlideCast:
             _release_clip_when_done(clip, prompt, unique_id)
 
     def _do_build(self, clip, vae, h3_data, audio_vae=None, first_frame=None, last_frame=None,
-                  refs=None, prompt_text=None, h3_override=None, prompt=None):
+                  refs=None, prompt_text=None, h3_override=None, prompt=None, unique_id=None):
         # AI 制片中枢：外接 h3_data 接线即整体替换（断线/空串恢复面板原文）。
         _used_override = h3_override is not None and str(h3_override).strip() != ""
         if _used_override:
@@ -3970,7 +4446,10 @@ class CSGlideCast:
 
         # 段内容的唯一写入口：接线才生效，断线即空（不再从库补词、不再让库覆盖）。
         # 必须在别名展开之前，外接文本里的 @图片N / 角色名同样要走展开。
-        _resolve_wired_content(cfg, eff_refs, eff_prompt, log)
+        _resolve_wired_content(
+            cfg, eff_refs, eff_prompt, log,
+            has_external_media=(first_frame is not None or last_frame is not None),
+        )
         _audit_seg_fps(cfg, log)
 
         # 一处收口：面板存的老写法与外接的官方英文写法都在这里归一成 @标签，
@@ -4055,72 +4534,95 @@ class CSGlideCast:
             hd_upgraded=False 时在潜空间上打「未升级」标记：这份条件与基础条件
             逐字相同，下游二采三采据此自动直通，不接线也不用改任何设置。
             """
-            cont_mode = (cfg.get("cont") or {}).get("mode") or "file"
-            if cont_mode == "latent":
-                # 潜空间续写：Motion Context 算术在内部把钉帧与音频窗口挂进条件，
-                # 返回的条件直接替换，不走下面的 keyframe 追加。
-                cond, overlap = self._continuation_latent(
-                    cfg, vae, cond, latent, width, height, frame_count, log=log)
+            used_slots = _connected_output_slots(prompt, unique_id)
+            whole_push_only = bool(cfg.get("push_film_latent")) and (used_slots is not None) and (3 not in used_slots)
+            overlap = 0
+            if whole_push_only:
+                log("【整片快路径】本次仅推送整片潜空间（单段潜空间口未入图），已跳过单段续接/尾锚定/驱动音频编码")
             else:
-                # 老档案里还留着承接窗口却停在「文件」档位：pins 走的是潜空间，
-                # 钉不住。静默按文件档跑出来的是「自动接续」，与档案里的钉法
-                # 对不上 —— 这正是最难查的那种错位，必须说出来。
-                try:
-                    from .. import csglide_chain as _c
-                    _cr = cfg.get("chain") or {}
-                    if _cr.get("name") and _cr.get("clip") and \
-                            (_c.pins_of(_cr["name"], _cr["clip"]) or []):
-                        log("⚠ 这一段（老档案）还留着承接窗口（钉住别的段），但续写档位"
-                            "是「文件」—— 承接窗口只有**潜空间档**钉得住。"
-                            "把档位切到「潜空间」，否则本次按文件档的自动接续跑。")
-                except Exception:
-                    pass
-                # 先试潜空间，走不了再退回文件档（20261029）。
-                # 文件档要把上一段解码成像素、再缩放到本段画布、再重编码成 latent：
-                # 三道有损往返叠在一起，接缝开头必然偏软（实测承接窗内清晰度只有
-                # 正常帧的 1/3~1/8，肉眼就是"前 1.6 秒糊"）。潜空间档直接切上一段
-                # 采样后的 latent，位对位、不重编码，才是"无缝无痕"该有的样子。
-                # 只在确实能接时才用（画布不同 / 没有上一段存档 → 退回文件档）。
-                _auto = None
-                if not head_unlinked(cfg) and int(
-                        (cfg.get("cont") or {}).get("frames") or 0) > 0:
+                cont_mode = (cfg.get("cont") or {}).get("mode") or "file"
+                if cont_mode == "latent":
+                    # 潜空间续写：Motion Context 算术在内部把钉帧与音频窗口挂进条件，
+                    # 返回的条件直接替换，不走下面的 keyframe 追加。
+                    # 若上一段是外部导入视频（或仅有成片 .mp4、尚未写入 .pt 潜空间承接档），
+                    # 自动优雅回退到成片尾帧现编引导潜空间，不再报错中断。
                     try:
-                        _auto = self._continuation_latent(
-                            cfg, vae, cond, latent, width, height, frame_count,
-                            log=log)
-                        if _auto is not None and int(_auto[1] or 0) <= 0:
-                            _auto = None      # 没接上（第一段 / 无存档）→ 文件档
-                    except Exception as _e:
-                        log("延续（潜空间）不可用（%s）—— 本次退回文件档；文件档要"
-                            "把上一段解码成像素再重编码，接缝开头会偏软。" % _e)
-                        _auto = None
-                if _auto is not None:
-                    cond, overlap = _auto
+                        cond, overlap = self._continuation_latent(
+                            cfg, vae, cond, latent, width, height, frame_count, log=log)
+                    except RuntimeError as _le:
+                        _fallback_ok = False
+                        try:
+                            from .. import csglide_chain as _cc
+                            _cr = cfg.get("chain") or {}
+                            _cn, _ccid = _cr.get("name"), _cr.get("clip")
+                            if _cn and _ccid:
+                                _ord = (_cc.load_chain(_cn) or {}).get("order") or []
+                                if _ccid in _ord:
+                                    _idx = _ord.index(_ccid)
+                                    if _idx > 0:
+                                        _pm = _cc.load_clip(_cn, _ord[_idx - 1]) or {}
+                                        _pf = str(_pm.get("film") or "")
+                                        if _pf and os.path.isfile(_pf):
+                                            _fallback_ok = True
+                        except Exception:
+                            _fallback_ok = False
+                        if not _fallback_ok:
+                            raise
+                        log("延续：上一段无潜空间承接档（如外部导入视频），自动改用成片尾帧现编承接（%s）" % _le)
+                        guide, overlap, _ = self._continuation(
+                            cfg, vae, audio_vae, latent, width, height, frame_count, log=log)
+                        if guide is not None:
+                            keyframes = list(cond[0][1].get("minimax_keyframes", []))
+                            keyframes.append(guide)
+                            cond = node_helpers.conditioning_set_values(
+                                cond, {"minimax_keyframes": keyframes})
                 else:
-                    guide, overlap, _ = self._continuation(
-                        cfg, vae, audio_vae, latent, width, height, frame_count, log=log)
-                    # 文件档续写：把引导帧（续写来源的锚）追加进 keyframes。
-                    # 潜空间档不经过这里 —— 钉帧由 MC 算术在条件内部处理，
-                    # 那条分支根本没有 guide 这个变量（20261031 修复：此块曾被
-                    # 误放在 cont_mode 分支外层，潜空间档渲染必炸
-                    # UnboundLocalError: guide；同款雷也埋在旧版「文件档+
-                    # 自动潜空间成功」的路径里，一并拔除）。
-                    if guide is not None:
-                        keyframes = list(cond[0][1].get("minimax_keyframes", []))
-                        keyframes.append(guide)
-                        cond = node_helpers.conditioning_set_values(
-                            cond, {"minimax_keyframes": keyframes})
-            # 分镜轨（20261119）：时间轴图片锚追加进 keyframes 通道，与续写锚
-            # 同构，两模式两档位都生效。时间轴净坐标 at 减 clip_from 后需再加
-            # 续写头长度 head，且避让已有 keyframes（fl2va 首尾帧/续写引导锚）。
-            _existing_kfs = (cond[0][1].get("minimax_keyframes") or []) if cond else []
-            _bkf = self._board_keyframes(
-                cfg, vae, width, height, frame_count, overlap, clip_id, log,
-                existing_kfs=_existing_kfs)
-            if _bkf:
-                cond = _add_keyframes(cond, _bkf)
-                if hd_cond is not cond:
-                    hd_cond = _add_keyframes(hd_cond, _bkf)
+                    try:
+                        from .. import csglide_chain as _c
+                        _cr = cfg.get("chain") or {}
+                        if _cr.get("name") and _cr.get("clip") and \
+                                (_c.pins_of(_cr["name"], _cr["clip"]) or []):
+                            log("⚠ 这一段（老档案）还留着承接窗口（钉住别的段），但续写档位"
+                                "是「文件」—— 承接窗口只有**潜空间档**钉得住。"
+                                "把档位切到「潜空间」，否则本次按文件档的自动接续跑。")
+                    except Exception:
+                        pass
+                    _auto = None
+                    if not head_unlinked(cfg) and int(
+                            (cfg.get("cont") or {}).get("frames") or 0) > 0:
+                        try:
+                            _auto = self._continuation_latent(
+                                cfg, vae, cond, latent, width, height, frame_count,
+                                log=log)
+                            if _auto is not None and int(_auto[1] or 0) <= 0:
+                                _auto = None
+                        except Exception as _e:
+                            log("延续（潜空间）不可用（%s）—— 本次退回文件档；文件档要"
+                                "把上一段解码成像素再重编码，接缝开头会偏软。" % _e)
+                            _auto = None
+                    if _auto is not None:
+                        cond, overlap = _auto
+                    else:
+                        guide, overlap, _ = self._continuation(
+                            cfg, vae, audio_vae, latent, width, height, frame_count, log=log)
+                        if guide is not None:
+                            keyframes = list(cond[0][1].get("minimax_keyframes", []))
+                            keyframes.append(guide)
+                            cond = node_helpers.conditioning_set_values(
+                                cond, {"minimax_keyframes": keyframes})
+                # 尾锚定向前续拍（零新增参数，右侧紧邻外部导入/已成片段时自动触发）
+                cond, hd_cond, _tail_overlap = self._tail_continuation(
+                    cfg, vae, cond, hd_cond, latent, width, height, frame_count,
+                    head_overlap=overlap, log=log)
+                # 分镜轨（20261119）：时间轴图片锚追加进 keyframes 通道
+                _existing_kfs = (cond[0][1].get("minimax_keyframes") or []) if cond else []
+                _bkf = self._board_keyframes(
+                    cfg, vae, width, height, frame_count, overlap, clip_id, log,
+                    existing_kfs=_existing_kfs)
+                if _bkf:
+                    cond = _add_keyframes(cond, _bkf)
+                    if hd_cond is not cond:
+                        hd_cond = _add_keyframes(hd_cond, _bkf)
             # 说明：原本这里有「源视频」端口——文件档 = 续写文件本身、潜空间档
             # 实时抓最新成片，供「Glide 续接合成」拼长片。现已随端口一并移除：
             # 续接合成（Join）前端早已改成「源视频不做端口、路径面板自填或自动
@@ -4155,35 +4657,51 @@ class CSGlideCast:
                 log("【输出】「整片潜空间」口：开关关着 —— 本次不拼整条 latent。"
                     "要发请点导演台的「推送整片潜空间」。")
             else:
-                film_latent = _whole_film_latent(cfg, log)
-            out_latent = self._attach_pin(
-                _mark_hd_upgraded(latent, hd_upgraded),
-                cfg.get("chain") or {}, clip_id, log,
-                unlinked=head_unlinked(cfg))
-            # 驱动音频必须排在 _attach_pin **之后**：钉帧会重建 noise_mask，
-            # 先写驱动会被整份盖掉，音频锁噪丢失又退回「只参考」。
-            out_latent = self._apply_driver(
-                cfg, audio_vae, out_latent, frame_count, log, prompt=prompt)
-            if isinstance(out_latent, dict) and latent.get("_bz_cont_seeded"):
-                out_latent["_bz_cont_seeded"] = True
-                out_latent["_bz_cont_seed_frames"] = int(latent.get("_bz_cont_seed_frames") or overlap or 0)
+                film_latent = _whole_film_latent(cfg, log, vae=vae, audio_vae=audio_vae)
+            if whole_push_only:
+                out_latent = _mark_hd_upgraded(latent, hd_upgraded)
+            else:
+                out_latent = self._attach_pin(
+                    _mark_hd_upgraded(latent, hd_upgraded),
+                    cfg.get("chain") or {}, clip_id, log,
+                    unlinked=head_unlinked(cfg))
+                # 驱动音频必须排在 _attach_pin **之后**：钉帧会重建 noise_mask，
+                # 先写驱动会被整份盖掉，音频锁噪丢失又退回「只参考」。
+                out_latent = self._apply_driver(
+                    cfg, audio_vae, out_latent, frame_count, log, prompt=prompt)
+                if isinstance(out_latent, dict) and latent.get("_bz_cont_seeded"):
+                    out_latent["_bz_cont_seeded"] = True
+                    out_latent["_bz_cont_seed_frames"] = int(latent.get("_bz_cont_seed_frames") or overlap or 0)
             self._last_eff_cfg = cfg
-            # 本段读档口（P1b/P3）：按固定阶段取本段已写好的 s1/s2 续拍档与 s2 成片。
-            # clip_id 已由 _register_clip 认段（含 shot uid 兜底）；裸跑无片名
-            # 时为 ""，各口都返回 None，不影响单段工作流。
+            # 本段读档口（P1b/P3）：按本次实际连线按需读档，未连线的端口不读磁盘大文件；
+            # bus_latent 与 seg_s1/s2_latent 指向同阶段时直接复用，避免同一文件读两遍。
             _seg_name = str((cfg.get("chain") or {}).get("name") or "")
-            seg_s1_latent = _read_stage_latent(_seg_name, clip_id, "s1", log)
-            seg_s2_latent = _read_stage_latent(_seg_name, clip_id, "s2", log)
-            seg_s2_film = _read_stage_film(_seg_name, clip_id, "s2", log)
+            _need = lambda slot_idx: (used_slots is None) or (slot_idx in used_slots)
+            seg_s1_latent = (
+                _read_stage_latent(
+                    _seg_name, clip_id, "s1", log, take=cfg["resume_first_take"],
+                    face_batch=cfg["resume_face_batch"], input_digest=cfg["first_input_digest"])
+                if _need(8) else None
+            )
+            seg_s2_latent = (_read_stage_latent(_seg_name, clip_id, "s2", log) if _need(9) else None)
+            seg_s2_film = (_read_stage_film(_seg_name, clip_id, "s2", log) if _need(10) else None)
             # 两个自动总线口：决策在 core，读档复用同一套函数，缺档返回 None
             from ..core.csglide_stage_bus import (downstream_latent_stage,
                                                   downstream_film_stage)
-            _bus_ls = downstream_latent_stage(cfg.get("stage_flow"))
-            _bus_fs = downstream_film_stage(cfg.get("stage_flow"))
-            bus_latent = (_read_stage_latent(_seg_name, clip_id, _bus_ls, log)
-                          if _bus_ls else None)
-            bus_film = (_read_stage_film(_seg_name, clip_id, _bus_fs, log)
-                        if _bus_fs else None)
+            _bus_ls = downstream_latent_stage(cfg.get("stage_flow")) if _need(11) else None
+            _bus_fs = downstream_film_stage(cfg.get("stage_flow")) if _need(12) else None
+            if _bus_ls == "s1" and seg_s1_latent is not None:
+                bus_latent = seg_s1_latent
+            elif _bus_ls == "s2" and seg_s2_latent is not None:
+                bus_latent = seg_s2_latent
+            else:
+                bus_latent = (_read_stage_latent(_seg_name, clip_id, _bus_ls, log)
+                              if _bus_ls else None)
+            if _bus_fs == "s2" and seg_s2_film is not None:
+                bus_film = seg_s2_film
+            else:
+                bus_film = (_read_stage_film(_seg_name, clip_id, _bus_fs, log)
+                            if _bus_fs else None)
             return (cond, hd_cond, out_latent, frame_count, seconds, overlap,
                     whole_film, seg_s1_latent, seg_s2_latent, seg_s2_film,
                     bus_latent, bus_film, film_latent)
@@ -4273,8 +4791,7 @@ class CSGlideCast:
                         "只保留画面中间部分）——想要保住完整构图，请把画布设成图片的比例"
                         % (cap, sw, sh, width, height))
 
-            tokens = clip.tokenize(prompt, images=images)
-            cond = clip.encode_from_tokens_scheduled(tokens)
+            cond = _encode_clip_cached(clip, prompt, images=images, log=log)
             if keyframes:
                 for kf in keyframes:
                     kf["latent"] = vae.encode(kf.pop("image"))
@@ -4313,8 +4830,6 @@ class CSGlideCast:
                  + _known("@视频%d", MAX_VIDEOS, cfg["videos"], kept["videos"])
                  + _known("@视频音频%d", MAX_VIDEOS, cfg["videos"], kept["videos"])
                  + _known("@音频%d", MAX_AUDIOS, cfg["audios"], kept["audios"]))
-        tags, presentation = build_tag_map(cfg, False, False)
-        prompt = transcribe_prompt(prompt_for_model, tags, known)
 
         log("")
         if any(kept.values()):
@@ -4339,6 +4854,10 @@ class CSGlideCast:
                 "音频与图片/视频同口径，引用哪条送哪条；要用请在提示词里写 @音频N"
                 % audio_idle)
         ref_items, ref_blocks = self._refs(cfg, vae, audio_vae, width, height, frame_count, log=log)
+        # 在 _refs 之后再构标签表：若某参考视频勾了带音轨但实际无音轨/过短，
+        # _refs 会清除其 audio 标记，确保 <Audio j> 序号与 ref_items 严格一一对齐。
+        tags, presentation = build_tag_map(cfg, False, False)
+        prompt = transcribe_prompt(prompt_for_model, tags, known)
 
         if tags:
             log("")
@@ -4346,8 +4865,7 @@ class CSGlideCast:
             for k in sorted(tags):
                 log("  %s → %s" % (k, tags[k]))
 
-        tokens = clip.tokenize(prompt, minimax_ref_items=ref_items)
-        cond = clip.encode_from_tokens_scheduled(tokens)
+        cond = _encode_clip_cached(clip, prompt, ref_items=ref_items, log=log)
         if ref_blocks:
             cond = node_helpers.conditioning_set_values(cond, {"minimax_refs": ref_blocks})
 
@@ -4361,8 +4879,7 @@ class CSGlideCast:
             """
             items, blocks = self._refs(cfg, vae, audio_vae, width, height, frame_count,
                                        log=log, ref_scale=scale)
-            toks = clip.tokenize(prompt, minimax_ref_items=items)
-            c = clip.encode_from_tokens_scheduled(toks)
+            c = _encode_clip_cached(clip, prompt, ref_items=items, log=log)
             if blocks:
                 c = node_helpers.conditioning_set_values(c, {"minimax_refs": blocks})
             return c
@@ -4528,6 +5045,62 @@ def _audio_driver_stamp(raw):
         return "|".join(out)
     except Exception:
         return ""
+
+
+def first_stage_external_inputs(class_type, inputs, name, cid):
+    """补齐中央库和素材中影响一采、但不直接出现在画布上的输入。"""
+    if class_type == "CSGlideH3MediaRackCS" and isinstance(inputs.get("rack_data"), str):
+        from .csglide_media_rack import CSGlideH3MediaRack
+        return CSGlideH3MediaRack.IS_CHANGED(inputs["rack_data"])
+    if class_type not in ("CSGlideCastCS", "CSGlideCastLegacyCS"):
+        return None
+    from .. import csglide_chain as chain
+    from ..core import csglide_store as store
+    from ..core.csglide_assets import resolve_asset
+
+    raw = inputs.get("h3_data") or "{}"
+    cfg = parse_h3_data(raw, default_length=None)
+    dirname = store.chain_dir(name)
+    if cid and not inputs.get("h3_override"):
+        state = (store.load_clip_doc(dirname, cid) or {}).get("state")
+        if isinstance(state, dict) and state:
+            cfg = _merge_db_authority(cfg, state, cid)
+    if cfg["length"] is None:
+        cfg["length"] = 124
+    # 总线、推送和预览属于提交控制。读档校验不能被本轮生成的归档反向触发。
+    for key in ("stage_flow", "push_whole", "push_film_latent", "resume_first_take",
+                "resume_face_batch", "push_facefix_batch", "first_input_digest", "ref_scale_hd", "preview", "seg_fps"):
+        cfg.pop(key, None)
+    inputs["h3_data"] = cfg
+    if not name:
+        return None
+
+    def file_stamp(path):
+        if not path:
+            return None
+        try:
+            info = os.stat(path)
+        except OSError:
+            return None
+        return [info.st_size, info.st_mtime_ns, info.st_ctime_ns]
+
+    stills = [cfg.get("first"), cfg.get("last")]
+    still_stamps = [file_stamp(resolve_asset(item.get("file"))) for item in stills
+                    if isinstance(item, dict) and item.get("file")]
+    doc = chain.load_chain(name)
+    transition = (doc.get("transitions") or {}).get(cid) or {}
+    continuation = cfg.get("cont") or {}
+    previous = []
+    if continuation.get("frames") and transition.get("type") != "unlink":
+        order = doc.get("order") or []
+        if cid in order and order.index(cid):
+            previous_id = order[order.index(cid) - 1]
+            paths = chain.clip_continuation_candidates(name, previous_id, prefer_stage="s1")
+            previous = [[os.path.basename(path), file_stamp(path)] for path in paths[:2]]
+        ref = continuation.get("latent_file") or continuation.get("file")
+        if ref:
+            previous.append([ref, file_stamp(resolve_asset(ref))])
+    return [_audio_driver_stamp(raw), transition, previous, still_stamps]
 
 
 def _archive_state_stamp(raw):

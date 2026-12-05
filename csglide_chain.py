@@ -455,53 +455,49 @@ def clip_json(name, cid):
     return os.path.join(chain_dir(name), "%s.json" % cid)
 
 
+_STAGE_RE = re.compile(r"^s([1-9]\d*)$")
+
+
+def is_valid_stage(stage):
+    """是否合法阶段标识（s1 / s2 / s3 / s4 ... 任意正整数序号）。"""
+    return bool(_STAGE_RE.match(str(stage or "").strip().lower()))
+
+
+def stage_ordinal(stage, default=1):
+    m = _STAGE_RE.match(str(stage or "").strip().lower())
+    return int(m.group(1)) if m else default
+
+
+def stage_label(stage):
+    s = str(stage or "").strip().lower()
+    fixed = {"s1": "一采", "s2": "二采", "s3": "三采", "s4": "四采", "s5": "五采"}
+    if s in fixed:
+        return fixed[s]
+    m = _STAGE_RE.match(s)
+    return ("第%s采" % m.group(1)) if m else "一采"
+
+
 def clip_film(name, cid, take=1, stage=None, variant=None):
-    """这一段第 take 版、第 stage 阶段的成片路径。
-
-    成片必须和潜空间档案待在一起：一个片子的东西散落在 output 根目录，用户
-    清目录时不知道哪个 mp4 属于哪一段哪个版本，备份/迁移也无从下手。放进来
-    之后，拷走 h3_chain/<片名>/ 这一个文件夹就是完整工程。
-
-    20261117 方案甲(X)：成片按阶段分流，s1/s2/s3 各一份、互不覆盖。命名与
-    clip_cont 同口径 —— s1 沿用旧名零迁移；s2 二采原片 .s2.mp4；s3 三采成品
-    .s3.mp4。退役 raw/final 变体：variant 形参保留只为兼容旧签名，一律忽略。
-    """
+    """这一段第 take 版、第 stage 阶段的成片路径（s1/s2/s3/s4... 互不覆盖）。"""
     stem = cid if take <= 1 else "%s.t%d" % (cid, take)
     s = str(stage or "").strip().lower()
-    suffix = ".%s" % s if s in ("s2", "s3") else ""
+    suffix = ".%s" % s if (is_valid_stage(s) and s != "s1") else ""
     return os.path.join(chain_dir(name), "%s%s.mp4" % (stem, suffix))
 
 
 def current_stage(name, default="s1"):
-    """整片级「时间轴当前选中阶段」的唯一读取口（s1 一采 / s2 二采 / s3 三采）。
-
-    阶段必须是整片级全局状态：s1 画布 576×320、s2 画布 864×480，
-    _whole_film_latent() 对段画布不一致会直接中止拼接，逐段混搭必然接不上。
-    20261111 阶段 2 起导演台「一采/二采」按钮写 set_stage() → chain.stage；
-    20261117 方案甲(X) 加「三采」(s3)。所有读者（段落调取 / 整片潜空间拼接 /
-    承接窗口 / 钉帧 / 收片）一律调本函数，没有任何第二处判阶段的地方，
-    也就不会出现「存的是 s2、拼的是 s1」。
-    """
+    """整片级「时间轴当前选中阶段」的唯一读取口（s1 / s2 / s3 / s4 ...）。"""
     try:
         s = str((load_chain(name) or {}).get("stage") or "").strip().lower()
     except Exception:
         s = ""
-    return s if s in ("s1", "s2", "s3") else default
-
-
-# 20261117 方案甲(X)：三采升为独立阶段 s3，成片按阶段一份（s1/s2/s3），
-# 退役 raw/final 变体轴 —— 旧版把三采当二采的 final 变体、且 _film_key 把
-# 一切非 s2 归 "s1"，会让三采片登记到一采键、盖掉一采片。现在切「三采」就是
-# 切阶段 s3，不再需要「用三采成品」开关。
+    return s if is_valid_stage(s) else default
 
 
 def _film_key(stage, variant=None):
-    """收片登记 films 字典的键：s1 / s2 / s3（每阶段一份成片）。
-
-    variant 形参保留只为兼容旧调用签名，一律忽略：变体轴已退役。
-    """
+    """收片登记 films 字典的键：s1 / s2 / s3 / s4 ...（每阶段一份成片）。"""
     s = str(stage or "").strip().lower()
-    return s if s in ("s1", "s2", "s3") else "s1"
+    return s if is_valid_stage(s) else "s1"
 
 
 def film_pick(name, cid, take=1, stage=None, variant=None, meta=None, fallback=None):
@@ -542,8 +538,8 @@ def set_stage(name, stage):
     只读出来给用户核对，绝不因切阶段篡改它。
     """
     s = str(stage or "").strip().lower()
-    if s not in ("s1", "s2", "s3"):
-        raise ValueError("阶段只能是「一采」(s1)、「二采」(s2) 或「三采」(s3)，收到：%r" % stage)
+    if not is_valid_stage(s):
+        raise ValueError("阶段必须是合法的 s1 / s2 / s3 / s4 ...，收到：%r" % stage)
     doc = load_chain(name)
     doc["stage"] = s
     save_chain(name, doc)
@@ -566,14 +562,15 @@ def set_stage(name, stage):
         tp = (meta.get("take_params") or {}).get(
             str(max(1, int(meta.get("current_take") or 1)))) or {}
         canvas = {"w": int(tp.get("w") or 0), "h": int(tp.get("h") or 0)}
-    label = {"s1": "一采", "s2": "二采", "s3": "三采"}[s]
+    label = stage_label(s)
     tip = "已切到「%s」。" % label
     if canvas["w"] and canvas["h"]:
         tip += "档案记录的当前画布 %d×%d；" % (canvas["w"], canvas["h"])
     tip += "按你的设置，Cast 面板宽高不会自动改动，请自行确认本阶段画布。"
     tip += {"s1": "一采成片 clip.mp4（只有一份）。",
-            "s2": "二采原片 .s2.mp4（三采成品已独立归「三采」阶段）。",
-            "s3": "三采成品 .s3.mp4（潜空间放大或 RelayVSR 视频超分，取本次跑的那份）。"}[s]
+            "s2": "二采原片 .s2.mp4（三采及以上成品独立归档）。",
+            "s3": "三采成品 .s3.mp4（潜空间放大或 RelayVSR 视频超分，取本次跑的那份）。"}.get(
+                s, "%s成品 .%s.mp4。" % (label, s))
     return {"stage": s, "label": label, "canvas": canvas, "提示": tip}
 
 
@@ -1718,6 +1715,324 @@ def _resync_audio_drivers(name, files=None):
         return {}
 
 
+def _probe_video_meta(path, fps=24.0):
+    """用 ffprobe 读取原视频真实时长（秒）、宽高与按工程 fps 换算的总帧数。"""
+    w, h, dur = 0, 0, 0.0
+    exe = _ffprobe_exe()
+    if exe and path and os.path.isfile(path):
+        try:
+            proc = subprocess.run(
+                [exe, "-v", "error", "-select_streams", "v:0",
+                 "-show_entries", "stream=width,height,duration,rotation:stream_tags=rotate:format=duration",
+                 "-of", "json", path],
+                capture_output=True, text=True, timeout=15)
+            data = json.loads(proc.stdout or "{}")
+            streams = data.get("streams") or []
+            s0 = streams[0] if streams else {}
+            w = int(s0.get("width") or 0)
+            h = int(s0.get("height") or 0)
+            rot = 0
+            try:
+                rot = int((s0.get("tags") or {}).get("rotate") or s0.get("rotation") or 0)
+            except (TypeError, ValueError):
+                rot = 0
+            if abs(rot) % 180 == 90 and w > 0 and h > 0:
+                w, h = h, w
+            for cand in (s0.get("duration"), (data.get("format") or {}).get("duration")):
+                if cand is not None and str(cand).strip() not in ("", "N/A"):
+                    try:
+                        v = float(cand)
+                        if v > 0:
+                            dur = v
+                            break
+                    except (TypeError, ValueError):
+                        pass
+        except Exception:
+            pass
+    if w <= 0 or h <= 0:
+        info = probe_film_info(path)
+        w = w or int(info.get("width") or 0)
+        h = h or int(info.get("height") or 0)
+    fps_f = float(fps or FRAME_FPS) or float(FRAME_FPS)
+    if dur > 0:
+        frames = max(22, int(round(dur * fps_f)))
+    else:
+        frames = probe_film_frames(path) or 107
+    return {"width": w, "height": h, "duration": dur, "frames": frames}
+
+
+def _adapt_h3_canvas(width, height):
+    """与导演台 nodes/csglide_cast.py adapt_canvas 同口径：短边 768、面积上限 768*1344、32 倍数对齐。"""
+    import math
+    w0, h0 = int(width or 0), int(height or 0)
+    if w0 <= 0 or h0 <= 0:
+        return (0, 0)
+    mult, base_short, max_px = 32, 768, 768 * 1344
+    ratio = float(w0) / float(h0)
+    if ratio >= 1.0:
+        nom_w, nom_h = base_short * ratio, float(base_short)
+    else:
+        nom_w, nom_h = float(base_short), base_short / ratio
+    if nom_w * nom_h > max_px:
+        s = math.sqrt(max_px / (nom_w * nom_h))
+        nom_w, nom_h = nom_w * s, nom_h * s
+    return (
+        max(mult, int(round(nom_w / mult)) * mult),
+        max(mult, int(round(nom_h / mult)) * mult),
+    )
+
+
+def _ffmpeg_trim_imported(src_path, dest_path, fps, trim_in_frames, target_frames, width=0, height=0):
+    """用 FFmpeg 从导入母本裁出指定入点与帧数的标准 MP4（固定工程 fps、对齐模型画布、保留音轨）。"""
+    from .banzhang_ffmpeg import find_ffmpeg
+    ff = find_ffmpeg()
+    if not ff:
+        raise RuntimeError("未找到 ffmpeg，无法裁切导入视频")
+    os.makedirs(os.path.dirname(dest_path), exist_ok=True)
+    start_sec = max(0.0, float(trim_in_frames) / float(fps))
+    dur_sec = max(0.05, float(target_frames) / float(fps))
+    cmd = [
+        ff, "-y",
+        "-ss", "%.6f" % start_sec,
+        "-i", src_path,
+        "-t", "%.6f" % dur_sec,
+        "-r", "%g" % float(fps),
+        "-frames:v", str(int(target_frames)),
+    ]
+    if int(width or 0) > 0 and int(height or 0) > 0:
+        cmd += [
+            "-vf",
+            "scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,setsar=1"
+            % (int(width), int(height), int(width), int(height)),
+        ]
+    cmd += [
+        "-c:v", "libx264", "-preset", "ultrafast", "-tune", "fastdecode",
+        "-crf", "17", "-g", "12", "-keyint_min", "12", "-sc_threshold", "0",
+        "-threads", "0",
+        "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-b:a", "192k",
+        "-movflags", "+faststart",
+        dest_path,
+    ]
+    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if proc.returncode != 0 or not os.path.isfile(dest_path):
+        err = proc.stderr.decode("utf-8", errors="ignore")[-300:]
+        raise RuntimeError("裁切导入视频失败：%s" % err)
+
+
+def _snap_imported_frames(raw_frames, max_frames=None):
+    """把帧数向下吸附到 H3 17k+5 网格，至少 22 帧；max_frames 为 None 时保留原视频完整时长。"""
+    n = max(22, int(raw_frames or 22))
+    if max_frames is not None:
+        cap = max(22, int(max_frames))
+        n = min(n, cap)
+    else:
+        cap = None
+    snapped = 5 + 17 * max(1, (n - 5) // 17)
+    if cap is not None and snapped > cap:
+        snapped = 5 + 17 * max(1, (cap - 5) // 17)
+    return max(22, snapped)
+
+
+def import_video_clip(name, src_path, cid=None, insert_at=None, orig_name=""):
+    """将外部视频导入为时间轴标准段落（source='imported'），保留母本以支持左右裁切。"""
+    if not os.path.isfile(src_path):
+        return {"error": "找不到要导入的视频文件"}
+    ch = load_chain(name)
+    fps = float(ch.get("fps") or FRAME_FPS) or float(FRAME_FPS)
+
+    # 若未指定 cid，但当前时间轴里只有 1 个未成片空段（新建工程默认占位段），
+    # 直接复用它，绝不凭空多出一段。
+    if not cid:
+        order0 = [c for c in (ch.get("order") or []) if c]
+        if len(order0) == 1:
+            m0 = load_clip(name, order0[0]) or {}
+            f0 = str(m0.get("film") or "")
+            if not f0 or not os.path.isfile(f0):
+                cid = order0[0]
+
+    # 目标段：优先复用空段 cid，否则新建一段并按 insert_at 摆位
+    if cid:
+        meta = load_clip(name, cid)
+        if meta is None:
+            return {"error": "没有这一段：%s" % cid}
+    else:
+        base_title = os.path.splitext(os.path.basename(orig_name or src_path))[0][:24] or "导入视频"
+        cid = add_clip(name, title=base_title, frames=107, trim_frames=0)
+        meta = load_clip(name, cid) or {"id": cid}
+        if insert_at is not None:
+            ch = load_chain(name) or ch
+            order = list(ch.get("order") or [])
+            if cid in order:
+                order.remove(cid)
+                pos = max(0, min(int(insert_at), len(order)))
+                order.insert(pos, cid)
+                reorder_clips(name, order)
+
+    take = max(1, int(meta.get("current_take") or 1))
+    d = chain_dir(name)
+    os.makedirs(d, exist_ok=True)
+    src_copy = os.path.join(d, "%s.src.mp4" % cid)
+    shutil.copy2(src_path, src_copy)
+
+    vmeta = _probe_video_meta(src_copy, fps=fps)
+    raw_frames = int(vmeta.get("frames") or 107)
+    out_w, out_h = _adapt_h3_canvas(vmeta.get("width"), vmeta.get("height"))
+    # 保留原视频完整时长（仅向下对齐 H3 17k+5 网格），由用户在时间轴左右两侧自由截取
+    target_frames = _snap_imported_frames(raw_frames, max_frames=None)
+    dest = clip_film(name, cid, take)
+    try:
+        _ffmpeg_trim_imported(src_copy, dest, fps, 0, target_frames, width=out_w, height=out_h)
+    except Exception as e:
+        return {"error": str(e)}
+
+    # 用轻量 header duration 校验（~15ms），避免 probe_film_frames 的 ffprobe -count_frames 逐帧全解码卡顿
+    out_meta = _probe_video_meta(dest, fps=fps)
+    actual_frames = int(out_meta.get("frames") or target_frames)
+    if abs(actual_frames - target_frames) <= 2:
+        actual_frames = target_frames
+    actual_frames = _snap_imported_frames(actual_frames, max_frames=target_frames)
+    takes_list = list(meta.get("takes") or [])
+    if take not in takes_list:
+        takes_list.append(take)
+    tp = dict(meta.get("take_params") or {})
+    trec = dict(tp.get(str(take)) or {})
+    if out_w > 0 and out_h > 0:
+        trec["width"] = int(out_w)
+        trec["height"] = int(out_h)
+    tp[str(take)] = trec
+    patch = {
+        "source": "imported",
+        "import_src": src_copy,
+        "import_total_frames": int(raw_frames),
+        "trim_in_frames": 0,
+        "frames": int(actual_frames),
+        "trim_frames": 0,
+        "tail_trim_frames": 0,
+        "current_take": take,
+        "takes": takes_list,
+        "take_params": tp,
+        "pending": None,
+    }
+    if out_w > 0 and out_h > 0:
+        patch["width"] = int(out_w)
+        patch["height"] = int(out_h)
+    update_clip(name, cid, patch)
+    out = set_film(name, cid, dest, frames=int(actual_frames), head=0)
+    schedule_prewarm(name)
+    ws_broadcast("clip_imported", name, cid)
+    return {
+        "ok": True,
+        "id": cid,
+        "frames": int(actual_frames),
+        "to": int(actual_frames),
+        "width": int(out_w),
+        "height": int(out_h),
+        "import_total_frames": int(raw_frames),
+        "trim_in_frames": 0,
+        "clip": out,
+        "summary": film_summary(name),
+    }
+
+
+def trim_imported_clip(name, cid, frames, trim_in_frames=None, width=None, height=None):
+    """裁切或重定画布尺寸：从导入母本重转标准 MP4（支持左右边缘拖拽、帧数输入与卡片画布改尺寸）。"""
+    meta = load_clip(name, cid)
+    if meta is None:
+        return None
+    src_copy = str(meta.get("import_src") or "")
+    if not src_copy or not os.path.isfile(src_copy):
+        # 兜底：若母本缺失，尝试从现有成片裁短
+        src_copy = str(meta.get("film") or "")
+    if not src_copy or not os.path.isfile(src_copy):
+        return {"error": "找不到导入视频的母本文件"}
+
+    ch = load_chain(name) or {}
+    fps = float(ch.get("fps") or FRAME_FPS) or float(FRAME_FPS)
+    total_src = int(meta.get("import_total_frames") or 0) or int(_probe_video_meta(src_copy, fps=fps).get("frames") or 0) or 360
+    cur_in = int(meta.get("trim_in_frames") or 0) if trim_in_frames is None else max(0, int(trim_in_frames))
+    if cur_in > max(0, total_src - 22):
+        cur_in = max(0, total_src - 22)
+    avail = max(22, total_src - cur_in)
+    want_frames = int(frames or 0) or int(meta.get("frames") or 0) or avail
+    new_frames = _snap_imported_frames(want_frames, max_frames=avail)
+    old_frames = int(meta.get("frames") or 0)
+    old_in = int(meta.get("trim_in_frames") or 0)
+    old_w = int(meta.get("width") or 0)
+    old_h = int(meta.get("height") or 0)
+
+    # 若调用方传入了新画布尺寸（卡片上修改画布），按 32 倍数对齐并优先采用
+    req_w = int(width or 0)
+    req_h = int(height or 0)
+    if req_w >= 64 and req_h >= 64:
+        out_w = max(32, int(round(req_w / 32.0)) * 32)
+        out_h = max(32, int(round(req_h / 32.0)) * 32)
+    else:
+        out_w, out_h = old_w, old_h
+    if out_w <= 0 or out_h <= 0:
+        vm = _probe_video_meta(src_copy, fps=fps)
+        out_w, out_h = _adapt_h3_canvas(vm.get("width"), vm.get("height"))
+
+    size_changed = (out_w > 0 and out_h > 0 and (out_w != old_w or out_h != old_h))
+    if new_frames == old_frames and cur_in == old_in and not size_changed:
+        return {"clip": meta, "changed": False, "from": old_frames, "to": old_frames,
+                "trim_in_frames": cur_in, "width": out_w, "height": out_h,
+                "pending": meta.get("pending"), "next": None, "next_pending": None}
+
+    take = max(1, int(meta.get("current_take") or 1))
+    dest = clip_film(name, cid, take)
+    try:
+        _ffmpeg_trim_imported(src_copy, dest, fps, cur_in, new_frames, width=out_w, height=out_h)
+    except Exception as e:
+        return {"error": str(e)}
+
+    # 清掉可能已缓存的旧潜空间，下次被相邻段续拍时自动按新裁切/新画布重编
+    for stg in ("s1", "s2", "s3"):
+        cp = clip_cont(name, cid, take, stg)
+        if cp and os.path.isfile(cp):
+            try:
+                os.remove(cp)
+            except Exception:
+                pass
+
+    out_meta = _probe_video_meta(dest, fps=fps)
+    actual_frames = int(out_meta.get("frames") or new_frames)
+    if abs(actual_frames - new_frames) <= 2:
+        actual_frames = new_frames
+    actual_frames = _snap_imported_frames(actual_frames, max_frames=new_frames)
+    tp = dict(meta.get("take_params") or {})
+    trec = dict(tp.get(str(take)) or {})
+    if out_w > 0 and out_h > 0:
+        trec["width"] = int(out_w)
+        trec["height"] = int(out_h)
+    tp[str(take)] = trec
+    patch = {
+        "trim_in_frames": int(cur_in),
+        "frames": int(actual_frames),
+        "take_params": tp,
+        "pending": None,
+    }
+    if out_w > 0 and out_h > 0:
+        patch["width"] = int(out_w)
+        patch["height"] = int(out_h)
+    update_clip(name, cid, patch)
+    out = set_film(name, cid, dest, frames=int(actual_frames), head=0)
+    schedule_prewarm(name)
+    ws_broadcast("clip_resized", name, cid)
+    return {
+        "clip": out,
+        "changed": True,
+        "from": old_frames,
+        "to": int(actual_frames),
+        "trim_in_frames": int(cur_in),
+        "width": int(out_w),
+        "height": int(out_h),
+        "pending": None,
+        "next": None,
+        "next_pending": None,
+    }
+
+
 def resize_clip(name, cid, frames):
     """改一段的时长，并把它的派生数据一起同步（段长唯一写入口）。
 
@@ -1774,6 +2089,8 @@ def _resize_one(name, cid, frames):
     meta = load_clip(name, cid)
     if meta is None:
         return None
+    if meta.get("source") == "imported":
+        return trim_imported_clip(name, cid, frames)
     old = int(meta.get("frames") or 0)
     new = snap_frames(frames)
     if new == old:
@@ -2434,8 +2751,8 @@ def collect_run(name, cid, prompt_id):
                 "有多个视频合并节点都声明为这一段「%s」阶段的分段片：#%s 与 #%s —— 只保留一个"
                 % (st, lst[0].get("node"), lst[1].get("node")))
     if group_mode:
-        # 跑出来几采收几采（s1/s2/s3 互不覆盖），主片取最后出片的那采。
-        stage_order = [s for s in ("s1", "s2", "s3") if s in present]
+        # 跑出来几采收几采（s1/s2/s3/s4... 互不覆盖），主片取序号最后出片的那采。
+        stage_order = sorted((s for s in present if is_valid_stage(s)), key=stage_ordinal)
         if not stage_order:
             raise ValueError("本次没有任何合并节点自报阶段（段 %s）。" % cid)
         stage = stage_order[-1]
@@ -2824,6 +3141,10 @@ def film_summary(name):
             # 契约：这条成片开头有几帧是承接（本段新画面从这里开始）。
             # 前端的时间轴定位、播放落点、保存成片裁切**全部读这一个数**。
             "film_head": head,
+            "source": c.get("source") or "",
+            "tail_trim_frames": int(c.get("tail_trim_frames") or 0),
+            "import_total_frames": int(c.get("import_total_frames") or 0),
+            "trim_in_frames": int(c.get("trim_in_frames") or 0),
         # 承接窗口（方案 B 地基；20261108 起仅老档案兼容）：这段生成时钉住了
         # 谁的哪一段画面。新工程 pins 恒为空，走段序回退（自动接续）。
         "pins": _pins,
@@ -3292,10 +3613,14 @@ def _seg_cut(r):
 
     ``skip`` = 档案里落盘时写死的 ``film_head``。老档案没有这个字段的由
     ``film_summary`` 迁移补写（见那里的补写分支），走到这里必已有值。
+    若该段为向前续拍（``tail_trim_frames > 0``），从有效净长末尾扣掉重叠帧。
     """
     net = max(1, int(r.get("clip_to") or 0) - int(r.get("clip_from") or 0))
     head = r.get("film_head")
     skip = int(head) if head is not None else 0
+    tail_trim = max(0, int(r.get("tail_trim_frames") or 0))
+    if tail_trim > 0 and net > tail_trim:
+        net = max(1, net - tail_trim)
     return max(0, skip), net
 
 
@@ -4961,6 +5286,20 @@ try:
         loop = asyncio.get_running_loop()
         return _json(await loop.run_in_executor(None, summary, name))
 
+    @PromptServer.instance.routes.post("/cglide/chain/first_stage_check")
+    async def _route_first_stage_check(request):
+        from .banzhang_h3mc_archive import check_first_stage_archive
+        from .core.csglide_ticket import TicketError
+
+        try:
+            body = await request.json()
+            if not isinstance(body, dict):
+                raise ValueError("一采核验请求无效")
+            result = await _io(check_first_stage_archive, body.get("output"), body.get("source"))
+        except (TicketError, ValueError, TypeError) as exc:
+            return _json({"error": str(exc)}, 400)
+        return _json(result)
+
     @PromptServer.instance.routes.post("/cglide/chain/unique_name")
     async def _route_unique_name(request):
         """「新建整片」用：回一个还没被占用的默认片名，避免重名写进旧档案。"""
@@ -6031,6 +6370,110 @@ try:
             return _json({"error": "缺少工程标识：请求没带 name / dir，已停止，不读写任何档案"}, 400)
         res = await _io(delete_project, name, dirname)
         return _json(res, 400 if res.get("error") else 200)
+
+    @PromptServer.instance.routes.post("/cglide/chain/import_video")
+    async def _route_import_video(request):
+        """时间轴拖入外部视频：规范化入库成标准段落（支持 multipart 上传或 JSON 本地路径）。"""
+        ctype = (request.content_type or "").lower()
+        name = ""
+        cid = None
+        insert_at = None
+        tmp_path = ""
+        orig_name = ""
+        if "multipart/" in ctype:
+            reader = await request.multipart()
+            while True:
+                part = await reader.next()
+                if part is None:
+                    break
+                if part.name == "name":
+                    name = (await part.text()).strip()
+                elif part.name == "id":
+                    cid = (await part.text()).strip() or None
+                elif part.name == "insert_at":
+                    raw_idx = (await part.text()).strip()
+                    if raw_idx.lstrip("-").isdigit():
+                        insert_at = int(raw_idx)
+                elif part.name == "file":
+                    orig_name = os.path.basename(part.filename or "import.mp4")
+                    ext = os.path.splitext(orig_name)[1].lower() or ".mp4"
+                    import tempfile
+                    fd, tmp_path = tempfile.mkstemp(prefix="bz_imp_", suffix=ext)
+                    os.close(fd)
+                    with open(tmp_path, "wb") as fh:
+                        while True:
+                            chunk = await part.read_chunk(size=1024 * 1024)
+                            if not chunk:
+                                break
+                            fh.write(chunk)
+        else:
+            try:
+                body = await request.json()
+            except Exception:
+                return _json({"error": "请求体不是 JSON"}, 400)
+            name = str(body.get("name") or "").strip()
+            cid = str(body.get("id") or "").strip() or None
+            if body.get("insert_at") is not None:
+                try:
+                    insert_at = int(body.get("insert_at"))
+                except (TypeError, ValueError):
+                    insert_at = None
+            tmp_path = str(body.get("path") or "").strip()
+            orig_name = os.path.basename(tmp_path) if tmp_path else "import.mp4"
+
+        if not name:
+            return _json({"error": "缺少片名：请先确认工程名"}, 400)
+        if not tmp_path or not os.path.isfile(tmp_path):
+            return _json({"error": "未收到有效的视频文件"}, 400)
+        try:
+            res = await _io(import_video_clip, name, tmp_path, cid, insert_at, orig_name)
+        finally:
+            if "multipart/" in ctype and tmp_path and os.path.isfile(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except Exception:
+                    pass
+        if isinstance(res, dict) and res.get("error"):
+            return _json(res, 400)
+        return _json(res)
+
+    @PromptServer.instance.routes.post("/cglide/chain/trim_imported")
+    async def _route_trim_imported(request):
+        """裁切已导入外部视频段的入点/长度（复用现有边缘拖拽或精确帧数输入）。"""
+        try:
+            body = await request.json()
+        except Exception:
+            return _json({"error": "请求体不是 JSON"}, 400)
+        name = str(body.get("name") or "").strip()
+        cid = str(body.get("id") or "").strip()
+        if not name or not cid:
+            return _json({"error": "缺少片名或段落 id"}, 400)
+        try:
+            frames = int(body.get("frames") or 0)
+        except (TypeError, ValueError):
+            return _json({"error": "frames 必须是整数"}, 400)
+        trim_in = body.get("trim_in_frames")
+        if trim_in is not None:
+            try:
+                trim_in = max(0, int(trim_in))
+            except (TypeError, ValueError):
+                trim_in = None
+        req_w = body.get("width")
+        req_h = body.get("height")
+        try:
+            req_w = int(req_w) if req_w is not None else None
+        except (TypeError, ValueError):
+            req_w = None
+        try:
+            req_h = int(req_h) if req_h is not None else None
+        except (TypeError, ValueError):
+            req_h = None
+        res = await _io(trim_imported_clip, name, cid, frames, trim_in, req_w, req_h)
+        if res is None:
+            return _json({"error": "没有这一段：%s" % cid}, 404)
+        if isinstance(res, dict) and res.get("error"):
+            return _json(res, 400)
+        return _json(res)
 
     def _json(data, status=200):
         from aiohttp import web

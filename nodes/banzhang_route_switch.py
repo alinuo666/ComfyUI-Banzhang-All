@@ -34,14 +34,14 @@ class BanZhang_RouteSwitch:
                 "selected": ("INT", {"default": 1, "min": 1, "max": 8}),
             },
             "optional": {
-                "input_1": ("*",),
-                "input_2": ("*",),
-                "input_3": ("*",),
-                "input_4": ("*",),
-                "input_5": ("*",),
-                "input_6": ("*",),
-                "input_7": ("*",),
-                "input_8": ("*",),
+                "input_1": ("*", {"lazy": True}),
+                "input_2": ("*", {"lazy": True}),
+                "input_3": ("*", {"lazy": True}),
+                "input_4": ("*", {"lazy": True}),
+                "input_5": ("*", {"lazy": True}),
+                "input_6": ("*", {"lazy": True}),
+                "input_7": ("*", {"lazy": True}),
+                "input_8": ("*", {"lazy": True}),
             },
             # 只用于报错时点名「这一路的上游是谁」，不参与运算
             "hidden": {"prompt": "PROMPT", "unique_id": "UNIQUE_ID"},
@@ -53,6 +53,14 @@ class BanZhang_RouteSwitch:
     # "*" = 通用类型，可接 IMAGE / MODEL / CONDITIONING / LATENT / INT / STRING…
     RETURN_TYPES = ("*",)
     RETURN_NAMES = ("输出",)
+
+    def check_lazy_status(self, count=3, selected=1, prompt=None, unique_id=None, **wired):
+        """只向执行引擎请求当前选中那一路，未选中的上游分支完全跳过不跑。"""
+        idx = max(0, min(selected - 1, count - 1, 7))
+        key = f"input_{idx + 1}"
+        if key in wired and wired[key] is None:
+            return [key]
+        return []
 
     def route(self, count=3, selected=1, prompt=None, unique_id=None, **wired):
         # 用「键存在」判断有没有连线，不能用「值是不是 None」：

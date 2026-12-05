@@ -153,32 +153,138 @@ def interp_mids(infer, img0, img1, rounds: int) -> list:
             + interp_mids(infer, mid, img1, rounds - 1))
 
 
+class StreamSceneCutDetector:
+    """流式单帧切镜检测器（与「人脸修复台」detect_scene_cuts 同款三层实现）。
+
+    每帧只驻留一张 90x160 缩略图，零帧延迟、不增加流式内存峰值：
+      1. 优先 PySceneDetect ContentDetector(threshold=27.0, min_scene_len=5)
+      2. 无 scenedetect 时走 OpenCV HSV 帧差（score >= 27.0，间隔 >= 5 帧）
+      3. 无 cv2 时走纯 NumPy RGB 帧差（diff >= 18.0，间隔 >= 5 帧）
+    """
+
+    def __init__(self, threshold: float = 27.0, min_scene_len: int = 5):
+        self.threshold = float(threshold)
+        self.min_scene_len = int(min_scene_len)
+        self._frame_idx = 0
+        self._last_cut = 0
+        self._prev_feat = None
+        self._cv2 = None
+        self._det = None
+        self.backend = "numpy-rgb"
+
+        try:
+            import cv2 as _cv2
+            self._cv2 = _cv2
+        except Exception:
+            self._cv2 = None
+
+        try:
+            from scenedetect.detectors import ContentDetector
+            self._det = ContentDetector(
+                threshold=self.threshold, min_scene_len=self.min_scene_len
+            )
+            self.backend = "scenedetect"
+        except Exception:
+            self._det = None
+            if self._cv2 is not None:
+                self.backend = "cv2-hsv"
+
+    def _resize_small(self, rgb_np: np.ndarray) -> np.ndarray:
+        """把单帧 uint8 RGB 缩到 (90, 160, 3) uint8（area 插值，与人脸修复台一致）。"""
+        if self._cv2 is not None:
+            return self._cv2.resize(
+                rgb_np, (160, 90), interpolation=self._cv2.INTER_AREA
+            )
+        t = torch.from_numpy(np.ascontiguousarray(rgb_np, dtype=np.uint8))
+        t = t.to(dtype=torch.float32).permute(2, 0, 1).unsqueeze(0)
+        small = torch.nn.functional.interpolate(t, size=(90, 160), mode="area")
+        return (
+            small.squeeze(0).permute(1, 2, 0).clamp_(0.0, 255.0).to(torch.uint8).numpy()
+        )
+
+    def is_cut(self, rgb_np: np.ndarray) -> bool:
+        """喂入当前源帧，返回它与上一源帧之间是否发生了切镜。"""
+        idx = self._frame_idx
+        self._frame_idx += 1
+        small = self._resize_small(rgb_np)
+
+        if self._det is not None:
+            bgr = small[:, :, ::-1]
+            res = self._det.process_frame(idx, bgr)
+            return bool(res) and idx > 0
+
+        if self._cv2 is not None:
+            hsv = self._cv2.cvtColor(small, self._cv2.COLOR_RGB2HSV).astype(np.float32)
+            prev = self._prev_feat
+            self._prev_feat = hsv
+            if prev is None:
+                return False
+            dh = np.abs(hsv[..., 0] - prev[..., 0])
+            dh = np.minimum(dh, 180.0 - dh) * (255.0 / 90.0)
+            ds = np.abs(hsv[..., 1] - prev[..., 1])
+            dv = np.abs(hsv[..., 2] - prev[..., 2])
+            score = float((dh.mean() + ds.mean() + dv.mean()) / 3.0)
+            if score >= self.threshold and (idx - self._last_cut) >= self.min_scene_len:
+                self._last_cut = idx
+                return True
+            return False
+
+        cur_f = small.astype(np.float32)
+        prev = self._prev_feat
+        self._prev_feat = cur_f
+        if prev is None:
+            return False
+        diff = float(np.abs(cur_f - prev).mean())
+        if diff >= 18.0 and (idx - self._last_cut) >= self.min_scene_len:
+            self._last_cut = idx
+            return True
+        return False
+
+
 def stream_interpolate(frames_iter, total_in: int, rounds: int, sink, infer,
-                       fp16: bool = True, progress=None) -> None:
+                       fp16: bool = True, progress=None) -> int:
     """流式插帧：逐帧喂 numpy uint8 RGB，边插边把结果帧吐给 sink。
+
+    内置流式切镜防叠影：检测到硬切时跳过光流推理，改用前镜头末帧定格补齐中间帧，
+    既避免相邻镜头画面叠加，又保持总帧数与音画严格同步。
 
     frames_iter : 生成器，逐帧产出 HxWx3 uint8
     sink        : 每插出一帧就调用一次（通常是视频编码器的 write）
     infer       : infer(img0, img1, timestep) -> (1,3,H,W)
+    返回本次跳过插帧的切镜处数量。
     """
     total_pairs = max(0, int(total_in) - 1)
+    mid_count = (1 << int(rounds)) - 1
+    cut_det = StreamSceneCutDetector()
     prev = None
+    prev_rgb = None
     served = 0
+    cut_count = 0
     for cur_rgb in frames_iter:
         cur = to_gpu(cur_rgb, fp16)
+        is_cut = cut_det.is_cut(cur_rgb)
         if prev is None:
             sink(cur_rgb)          # 第一帧原样落地
+        elif is_cut:
+            # 切镜点跳过光流推理：定格前镜头末帧补齐帧数，再干净硬切到新镜头
+            for _ in range(mid_count):
+                sink(prev_rgb)
+            sink(cur_rgb)
+            cut_count += 1
         else:
             for mid in interp_mids(infer, prev, cur, rounds):
                 sink(to_np(mid))
             sink(cur_rgb)          # 再落当前源帧
         prev = cur
+        prev_rgb = cur_rgb
         served += 1
         if progress is not None and served >= 2:
             progress(served - 1, total_pairs)
     free_cache()
+    return cut_count
 
 
 __all__ = ["MULTIPLIER_ROUNDS", "SUPPORTED_MULTIPLIERS", "rounds_for", "free_cache",
            "weight_ok", "head_bytes", "size_of", "quarantine",
-           "to_gpu", "to_np", "interp_mids", "stream_interpolate"]
+           "to_gpu", "to_np", "interp_mids", "StreamSceneCutDetector",
+           "stream_interpolate"]

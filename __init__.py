@@ -1127,13 +1127,21 @@ try:
 except Exception as e:
     print(f"⚠️ [班长全家桶] 智能分镜切片/合并节点加载失败: {e}")
 
-# 58. 🔄 内置热重载引擎（改编自 GPL-3.0 的 ComfyUI-LG_HotReload，修复同路径多 method 路由覆盖 Bug；
-#     与原版共存时自动让位文件监听，避免双引擎冲突，仍提供设置面板配置与手动立即重载）
+# 57.6 🎭 H3 多角色替换（单人直出 + 多角色法线/骨骼引导 + 原生 SAM3 追踪，合并自 ComfyUI-BanZhang-H3-MultiSwap）
 try:
-    from .core import banzhang_hotreload as _bz_hotreload
-    _bz_hotreload.setup()
+    from .nodes import banzhang_h3_multi_swap
+    NODE_CLASS_MAPPINGS.update(banzhang_h3_multi_swap.NODE_CLASS_MAPPINGS)
+    NODE_DISPLAY_NAME_MAPPINGS.update(banzhang_h3_multi_swap.NODE_DISPLAY_NAME_MAPPINGS)
 except Exception as e:
-    print(f"⚠️ [班长全家桶] 内置热重载引擎加载失败: {e}")
+    print(f"⚠️ [班长全家桶] H3 多角色替换节点加载失败: {e}")
+
+# 57.7 🍎 工作流全景总控台（零连线全局运行监控、小白错误医生、耗时 Top 榜、历史运行对比）
+try:
+    from .nodes import banzhang_workflow_monitor
+    NODE_CLASS_MAPPINGS.update(banzhang_workflow_monitor.NODE_CLASS_MAPPINGS)
+    NODE_DISPLAY_NAME_MAPPINGS.update(banzhang_workflow_monitor.NODE_DISPLAY_NAME_MAPPINGS)
+except Exception as e:
+    print(f"⚠️ [班长全家桶] 工作流全景总控台节点加载失败: {e}")
 
 print("=" * 60)
 print("🚀 所有节点已准备就绪！开始创作吧！")

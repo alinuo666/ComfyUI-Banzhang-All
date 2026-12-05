@@ -11,5 +11,13 @@ export const conf = {
   stub: 24, // 引脚出线直段长度
   stubPitch: 5, // 同侧引脚阶梯间距（须 < nudge 的 CLUSTER，否则会被重新摊开）
   lane: 8, // 并行走线间距
-  avoidGroups: true // 节点组框是否作为障碍（否则走线会横穿组标题栏）
+  avoidGroups: true, // 节点组框是否作为障碍（否则走线会横穿组标题栏）
+  // 脉冲光点（仅视觉层，改后无需 invalidate，实时生效）
+  pulse: true, // 是否在 PCB 走线上显示流动脉冲光点（指示信号走向）
+  pulseOnlySelected: true, // 仅选中节点关联的连线显示脉冲（false 则全局常驻）
+  pulseDimOthers: 0.48, // 选中节点时无关连线的透明度（1 为不压暗，聚焦主次感）
+  pulseSpeed: 96, // 脉冲行进速度（px/s，恒定物理速度）
+  pulseSpacing: 220, // 长线上的脉冲间距（px）
+  pulseTail: 30, // 脉冲流光尾迹长度（px）
+  pulseFps: 30 // 脉冲动画帧率上限（平衡丝滑度与性能）
 }

@@ -6,7 +6,8 @@ import { projectStore } from "./bz_project_store.js";
 import { promptBuild, lineOf } from "./bz_prompt_build.js";
 import { noteCompile } from "./bz_audit.js";
 import { backendRun } from "./bz_backend_run.js";
-import { enabledStages } from "./bz_stage_flow.js";
+import { enabledStages, disabledPostGroups } from "./bz_stage_flow.js";
+import { facefixBatchKey } from "./bz_group_orchestrator.js";
 
 /* ============================================================
  * 渲染全部
@@ -83,6 +84,15 @@ export function installRun(ui) {
       return (d && d.v === 1 && Array.isArray(d.queue) && d.queue.length) ? d : null;
     } catch (_) { return null; }
   }
+  function executionSignature() {
+    const signature = ui.stageFlowSignature?.() || "";
+    if (!signature) return "";
+    // 选中卡片只影响查看档位，修脸批次按已冻结的开关和连线运行。
+    const topology = JSON.parse(signature);
+    delete topology.selected;
+    return JSON.stringify(topology);
+  }
+
   function runSnapshot() {
     const r = ui.run;
     return {
@@ -90,7 +100,7 @@ export function installRun(ui) {
       mode: r.mode, scope: r.scope, queue: r.queue, startIdx: r.startIdx,
       k: r.k, i: r.i, total: r.total, skipped: r.skipped,
       pid: r.pid || null, note: r.note || "", cancel: r.cancel ? 1 : 0,
-      stageSignature: r.stageSignature || "",
+      stageSignature: r.stageSignature || "", facefixBatch: r.facefixBatch || null,
       made: r.made || [], partials: r.partials || [], warnings: r.warnings || [],
       failed: r.failed || [],
     };
@@ -215,6 +225,7 @@ export function installRun(ui) {
     if (Array.isArray(stageOverride) && stageOverride.length) {
       built.prompt.bz_stage_override = stageOverride.slice();
     }
+    if (ui.run?.facefixBatch) built.prompt.bz_facefix_batch = ui.run.facefixBatch.id;
     projectStore.markBatchPrompt(built.prompt);
     const res = await api.queuePrompt(0, built.prompt);
     const id = res && (res.prompt_id || res.promptId);
@@ -587,10 +598,52 @@ export function installRun(ui) {
     /* Which clips the scope covers, minus skipped ones. "clip" is an explicit
        ask, so it renders even a skipped clip. */
     const range = scopeRange(scope, p.idx >= 0 ? p.idx : 0);
-    const queue = scope === "clip" ? range.slice() : range.filter((i) => !p.shots[i].off);
+    let queue = scope === "clip" ? range.slice() : range.filter((i) => !p.shots[i].off);
     if (!queue.length) {
       ui.lanesFlash("该范围内的分段全部被跳过 —— 没有可渲染的段落");
       return;
+    }
+    let facefixBatch = null;
+    const topology = ui.node?.bzStageDetected;
+    const onStages = enabledStages(ui.node);
+    const offPosts = disabledPostGroups(ui.node).map((group) => group.id);
+    const enabledGroups = [...onStages, ...(topology?.observers || []).filter((group) => !offPosts.includes(group.id))];
+    const faceNodes = (app.graph?._nodes || []).filter((node) => node.comfyClass === "BanZhang_FaceFixStudio"
+      && node.outputs?.some((port) => port.type === "LATENT" && port.links?.length));
+    if (scope === "all" && onStages.some((stage) => stage.order === 1)
+      && onStages.every((stage) => stage.order === 1 || faceNodes.some((node) => stage.members.map(String).includes(String(node.id))))
+      && enabledGroups.some((group) => faceNodes.some((node) => group.members.map(String).includes(String(node.id))))) {
+      const clips = queue.map((index) => String(p.shots[index].clip || ""));
+      if (clips.length !== p.shots.length || clips.some((clip) => !clip) || new Set(clips).size !== clips.length) {
+        throw new Error("整片修脸批次需要时间轴所有分段且每段已登记，请检查跳过状态和段落档案");
+      }
+      const key = facefixBatchKey(p.name);
+      const previous = JSON.parse(localStorage.getItem(key) || "null");
+      const signature = executionSignature();
+      if (previous && !previous.complete && previous.signature === signature
+        && JSON.stringify(previous.clips) === JSON.stringify(clips)) {
+        facefixBatch = previous;
+        const response = await api.fetchApi("/cglide/chain/summary?name=" + encodeURIComponent(p.name));
+        if (!response.ok) throw new Error("无法读取修脸批次进度");
+        const summary = await response.json();
+        if (summary.error) throw new Error(summary.error);
+        const clipsById = new Map((summary.clips || []).map((row) => [String(row.id), row]));
+        queue = queue.filter((index) => {
+          const clip = String(p.shots[index].clip);
+          const take = previous.done?.[clip];
+          const matched = clipsById.get(clip)?.take_params?.[take]?.facefix_batches?.[previous.id];
+          if (!matched && previous.done) delete previous.done[clip];
+          return !matched;
+        });
+      } else {
+        facefixBatch = { id: crypto.randomUUID(), clips, signature, complete: false, done: {} };
+      }
+      if (!queue.length) facefixBatch.complete = true;
+      localStorage.setItem(key, JSON.stringify(facefixBatch));
+      if (!queue.length) {
+        ui.setRunResult(true, "修脸批次已齐档，可关闭一采和修脸后推送整片潜空间");
+        return;
+      }
     }
     if (backendRun.enabled()) {
       try {
@@ -599,7 +652,7 @@ export function installRun(ui) {
         if (started && started.run_id) ui._bzRunId = started.run_id;
       } catch (_) { /* 后端不可用时保持原浏览器循环 */ }
     }
-    const skipped = range.length - queue.length;
+    const skipped = range.length - (facefixBatch?.clips.length || queue.length);
 
     /* 重抽范围（保留头 / 尾几帧）是**逐段**存的，用户却是在点渲染前设的 ——
        那一组只落到当时正在编辑的那一段，其余各段各自留着旧值；渲染依次
@@ -636,12 +689,12 @@ export function installRun(ui) {
     }
 
     ui.stageFlowRepaint?.();
-    const stageSignature = ui.stageFlowSignature?.() || "";
+    const stageSignature = facefixBatch ? executionSignature() : ui.stageFlowSignature?.() || "";
     projectStore.beginRender(ui.node);
     ui._bzRunPreparing = false;
     ui.run = { driver: true, ctx: RUN_CTX, sig: projSig(), startedAt: Date.now(),
             cancel: false, queue, mode, scope, startIdx, skipped,
-            stageSignature,
+            stageSignature, facefixBatch,
             i: queue[0], k: 0, total: queue.length,
             pid: null, note: "", made: [], partials: [], failed: [] };
     try {
@@ -767,7 +820,7 @@ export function installRun(ui) {
 
     ui.run.note = "已入队，等待渲染\u2026"; paintRun();
     ui.stageFlowRepaint?.();
-    if (ui.run.stageSignature && ui.stageFlowSignature?.() !== ui.run.stageSignature) {
+    if (ui.run.stageSignature && (ui.run.facefixBatch ? executionSignature() : ui.stageFlowSignature?.()) !== ui.run.stageSignature) {
       throw new Error("阶段拓扑或阶段开关已变化，请重新开始本轮运行");
     }
     /* 方案3：低显存分阶模式（段1: 1→2→3 → 段2: 1→2→3）。
@@ -776,7 +829,7 @@ export function installRun(ui) {
        阶段切换时卸载冗余模型，防止 H3(20G) 与 RelayVSR(10G) / 解码帧缓冲撞车 OOM。 */
     const detected = ui.node?.bzStageDetected;
     const onStages = (detected && detected.mode === "group") ? enabledStages(ui.node) : [];
-    if (ui.stagedVram && onStages.length > 1) {
+    if (ui.stagedVram && onStages.length > 1 && !ui.run.facefixBatch) {
       let s1Receipt = null;
       let lastReceipt = null;
       for (let si = 0; si < onStages.length; si++) {
@@ -832,6 +885,20 @@ export function installRun(ui) {
      start.pid 非空 = 这一段刷新前已经入队、后端多半还在跑：先接回它（等它跑完
      → 中央收片），再从下一格继续排剩下的段。start.k = 存档里"正在跑的那一格"
      的下标；pid 为空时从这一格起跑（刷新发生在两段之间的空档）。 */
+  function markFacefixBatchDone(receipt) {
+    const batch = ui.run?.facefixBatch;
+    if (!batch) return;
+    const clip = String(receipt?.cid || "");
+    const take = Number(receipt?.take);
+    if (!batch.clips.includes(clip) || !Number.isSafeInteger(take) || take < 1 || receipt.status === "partial") {
+      throw new Error("修脸批次未收到完整的分段版本回执");
+    }
+    batch.done[clip] = take;
+    batch.complete = batch.clips.every((id) => batch.done[id]);
+    localStorage.setItem(facefixBatchKey(ui.castName()), JSON.stringify(batch));
+    syncRun();
+  }
+
   async function driveRun(start) {
     let stopped = false;
     /* 中断原因。catch 里拿到 err，finally 里要用——跨这两个块必须有个外层变量，
@@ -855,6 +922,7 @@ export function installRun(ui) {
           const receipt = collected && collected.receipt;
           if (!receipt) throw new Error("中央收片未返回回执（刷新恢复）");
           previous = receipt;
+          markFacefixBatchDone(receipt);
           pushMade(receipt);
           ui.run.pid = null; paintRun();
           k0 = start.k + 1;
@@ -878,6 +946,7 @@ export function installRun(ui) {
             const prevFailed = ui.run.failed.some((f) => ui.run.queue[f.k] === i - 1);
             const predecessor = k > 0 && ui.run.queue[k - 1] === i - 1 ? previous : null;
             previous = await runSegment(predecessor, ui.run.mode, i, k, prevFailed);
+            markFacefixBatchDone(previous);
             if (ui._bzRunId) {
               const shot = ui.proj().shots[ui.run.queue[k]];
               await backendRun.done(ui._bzRunId, shot && shot.clip, true,
@@ -1001,7 +1070,7 @@ export function installRun(ui) {
       startedAt: rec.startedAt || 0,
       queue, mode: rec.mode, scope: rec.scope, startIdx: rec.startIdx,
       cancel: false, i: rec.i, k: rec.k, total: rec.total || queue.length,
-      stageSignature: rec.stageSignature || "",
+      stageSignature: rec.stageSignature || "", facefixBatch: rec.facefixBatch || null,
       skipped: rec.skipped || 0, pid: rec.pid || null,
       note: driver ? "刷新后已接回渲染进度…" : (rec.note || ""),
       made: (rec.made || []).slice(),

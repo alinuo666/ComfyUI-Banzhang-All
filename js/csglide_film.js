@@ -533,6 +533,10 @@ const CSS = `
   cursor: ew-resize; z-index: 2; background: #ffffff2e;
   border-left: 1px solid #0005;
 }
+.bzf-grip-l {
+  left: 0; right: auto;
+  border-left: none; border-right: 1px solid #0005;
+}
 .bzf-grip::before {
   content: ""; position: absolute; top: 3px; bottom: 3px; left: 2px; width: 3px;
   border-left: 1px dotted #00000070;
@@ -2370,10 +2374,22 @@ export function createFilmMonitor(opts = {}) {
       e.stopPropagation();
       e.preventDefault();
       const row = segSpans().find((r) => r.clip.id === d.dataset.clipId);
-      if (row) startResize(e, row, d);
+      if (row) startResize(e, row, d, "right");
     });
-    d.append(g);
+    const gL = document.createElement("div");
+    gL.className = "bzf-grip bzf-grip-l";
+    gL.title = "向右拖动裁切导入视频的开头入点（向左拖动放回）";
+    gL.style.display = "none";
+    gL.addEventListener("pointerdown", (e) => {
+      if (gL.style.display === "none") return;
+      e.stopPropagation();
+      e.preventDefault();
+      const row = segSpans().find((r) => r.clip.id === d.dataset.clipId);
+      if (row) startResize(e, row, d, "left");
+    });
+    d.append(gL, g);
     d._grip = g;
+    d._gripL = gL;
     return d;
   }
 
@@ -2625,6 +2641,9 @@ export function createFilmMonitor(opts = {}) {
     }
     if (d._grip) {
       d._grip.style.display = (opts.canResize && opts.canResize(c)) ? "" : "none";
+    }
+    if (d._gripL) {
+      d._gripL.style.display = (c.source === "imported" && opts.canResize && opts.canResize(c)) ? "" : "none";
     }
   }
 
@@ -2897,7 +2916,16 @@ export function createFilmMonitor(opts = {}) {
     return out > 719 ? v : out;
   }
 
-  function startResize(e, row, segEl) {
+  /* 导入视频按 H3 17k+5 网格对齐，保留原片完整时长（不受单次生成 360 帧上限限制）。 */
+  function snapImportedGrid(raw, maxCap) {
+    const cap = Math.max(22, Math.round(Number(maxCap) || 22));
+    const n = Math.max(22, Math.min(Math.round(Number(raw) || 22), cap));
+    let s = 5 + 17 * Math.max(1, Math.floor((n - 5) / 17));
+    if (s > cap) s = 5 + 17 * Math.max(1, Math.floor((cap - 5) / 17));
+    return Math.max(22, s);
+  }
+
+  function startResize(e, row, segEl, side = "right") {
     const vp = el.band.clientWidth;
     /* clientWidth=0（布局未完成 / 节点塌缩）时启动会让 pxPerFrame 趋近 0、
        拖动量被放大成几百上千帧，宽度直接算飞。等布局好了再拖。 */
@@ -2917,8 +2945,14 @@ export function createFilmMonitor(opts = {}) {
     }));
     const trimN = Math.min(int(row.clip.trim_frames) || 0,
       Math.max(1, int(row.clip.frames) || 1));
+    const isImported = row.clip.source === "imported";
+    const impTotal = Math.max(int(row.clip.import_total_frames) || 0, int(row.clip.frames) || 22);
+    const trimIn0 = Math.max(0, int(row.clip.trim_in_frames) || 0);
     resizing = {
-      row, segEl, x0: e.clientX, scale, items,
+      row, segEl, side: isImported ? side : "right",
+      isImported, impTotal, trimIn0, trimIn: trimIn0,
+      x0: e.clientX, scale, items, vp,
+      curTrackW: el.track ? el.track.offsetWidth : vp,
       dragIndex: row.i, net0: row.to - row.from, trimN,
       baseTotal: totalFrames(), lastKey: "",
     };
@@ -2931,8 +2965,12 @@ export function createFilmMonitor(opts = {}) {
     /* 起始气泡同样报净长（与拖动中一致，别一开始就说个和块宽不符的数）。 */
     const fps0 = (st.film && Number(st.film.fps)) || 24;
     const net0Show = netOfTotal(int(row.clip.frames), trimN);
-    showTip(segEl, `${net0Show} 帧 · ${secsIntOfFrames(net0Show, fps0)}s`
-      + (trimN ? `（段总长 ${row.clip.frames} 帧 · 含 ${trimN} 帧承接重叠）` : ""));
+    showTip(segEl, `${net0Show} 帧 · ${(net0Show / fps0).toFixed(1)}s`
+      + (isImported
+        ? (side === "left"
+          ? `（左裁切入点 ${(trimIn0 / fps0).toFixed(1)}s / 原片 ${(impTotal / fps0).toFixed(1)}s）`
+          : `（右裁切 · 原片 ${(impTotal / fps0).toFixed(1)}s）`)
+        : (trimN ? `（段总长 ${row.clip.frames} 帧 · 含 ${trimN} 帧承接重叠）` : "")));
   }
 
   function showTip(segEl, text) {
@@ -2956,47 +2994,56 @@ export function createFilmMonitor(opts = {}) {
     return to || from;
   }
 
-  let resizeRaf = 0;
+  let resizeRaf = 0, resizeEv = null;
   function moveResize(e) {
     if (!resizing) return;
-    /* 按帧节流：pointermove 每秒上百次，合并到 rAF 就是"每帧跟手"。
-       setTimeout 兜底：页面处于 hidden（窗口最小化/后台）时浏览器不跑 rAF，
-       只靠 rAF 会让拖动手势彻底不动；100ms 兜底强制刷一次（前台时 rAF 先到、
-       resizeRaf 清零，兜底不会触发）。 */
+    /* 始终保留最新指针事件并合并到单次 rAF，消除重复计算与末尾事件丢失。 */
+    resizeEv = e;
     if (resizeRaf) return;
-    const ev = e;
-    const fire = () => { if (resizeRaf) { resizeRaf = 0; applyResize(ev); } };
-    resizeRaf = 1;
-    requestAnimationFrame(fire);
-    setTimeout(fire, 100);
+    resizeRaf = requestAnimationFrame(() => {
+      resizeRaf = 0;
+      const ev = resizeEv; resizeEv = null;
+      if (ev && resizing) applyResize(ev);
+    });
   }
 
   function applyResize(e) {
     if (!resizing) return;
-    const { x0, scale, items, dragIndex, net0, trimN } = resizing;
-    /* 净长变化（帧）：视口像素 dx 先除画布缩放、再除全局 px/帧。
-       提交值 = 吸附 H3 的 17k+5 网格（与后端同口径）。
-       ⚠ 视觉**也必须走吸附值**（netNow），不能跟手用原始值：H3 帧数只能落
-       在 17k+5 格点上（5/22/39/…/90/107/124…），从 90 拖到 107 之间的 17 帧
-       是死区。若视觉跟手，块在拖动中会"实时变长"，松手吸附回 90 又缩回去，
-       就成了"一拉长就收回"的错觉（20261013）。让块宽只在下一次落点时跳变，
-       用户看到的是"要么不动、要么跳到 107"，和真实结果一致。 */
+    const { x0, scale, items, dragIndex, net0, trimN, side, isImported, impTotal, trimIn0 } = resizing;
     const dNetRaw = (e.clientX - x0) / scale / tEngine.getPx();
-    const raw = Math.round(net0 + dNetRaw + trimN);
-    const frames = totalOfNet(net0 + dNetRaw, trimN);
-    const netNow = netOfTotal(frames, trimN);      /* 提交 + 视觉同源：吸附格点 */
+    let raw = Math.round(net0 + dNetRaw + trimN);
+    let frames = 0;
+    let netNow = 0;
+    let trimIn = trimIn0;
+    if (isImported && side === "left") {
+      const maxSpan = Math.max(22, trimIn0 + net0);
+      raw = Math.round(net0 - dNetRaw);
+      frames = snapImportedGrid(raw, maxSpan);
+      trimIn = Math.max(0, (trimIn0 + net0) - frames);
+      netNow = frames;
+    } else if (isImported) {
+      const maxAvail = Math.max(22, impTotal - trimIn0);
+      raw = Math.round(net0 + dNetRaw);
+      frames = snapImportedGrid(raw, maxAvail);
+      netNow = frames;
+    } else {
+      frames = totalOfNet(net0 + dNetRaw, trimN);
+      netNow = netOfTotal(frames, trimN);
+    }
     const snapped = frames !== raw;
     const dPx = wOfFrames(netNow - net0);
     /* 同一格点不重写样式：pointermove 每秒上百次，值没变的帧重写
        width/transform 是白跑布局（rAF 已合并到每帧一次，这里再省掉平帧）。 */
-    const key = netNow + "|" + frames;
+    const key = netNow + "|" + frames + "|" + trimIn;
     if (resizing.lastKey !== key) {
       resizing.lastKey = key;
       /* 轨道宽必须在拖动中同步增减（关键，否则超出框外）：
          被拖段加长后，后续段 translateX 到了右边，但若 trackW 还停在
          旧值，band.scrollWidth 不增大、不出滚动条，段块就直接"画"到 band
          右侧外 —— 必须让 track 随内容生长，band 才会正确出横向滚动条。 */
-      if (el.track) el.track.style.width = `${wOfFrames(resizing.baseTotal + (netNow - net0))}px`;
+      const newTrackW = wOfFrames(resizing.baseTotal + (netNow - net0));
+      resizing.curTrackW = newTrackW;
+      if (el.track) el.track.style.width = `${newTrackW}px`;
       /* 波纹：被拖段只改 width（左缘不动）；后续段整体 translateX(dPx)（GPU，
          帧长不变、只平移）；左侧段不动。seg/rseam/wave 三个元素同步处理。 */
       for (let i = 0; i < items.length; i++) {
@@ -3016,24 +3063,26 @@ export function createFilmMonitor(opts = {}) {
     }
     /* 气泡：目标帧数 + 秒；位置钉在**吸附落点**的右缘。当还没跨到下一格时
        明确说"还差 N 帧到下一格"，让"拖了没变"有据可查、不像是坏了。 */
-    const gripX = xOfFrame(items[dragIndex].from0 + netNow);
+    const gripX = xOfFrame(side === "left" ? items[dragIndex].from0 : (items[dragIndex].from0 + netNow));
     const tip = el.track.querySelector(".bzf-tip");
     if (tip) {
-      const net0Frames = resizing.net0 + resizing.trimN;
-      const cur = snapH3(Math.round(net0Frames));
-      const nxt = BASE_GRID_UP(cur);
-      const delta = nxt - frames;
-      /* ⚠ 气泡必须报**净长**（块宽画的就是净长），不是总帧数（20261013）：
-         第 2+ 段开头有 56 帧是上一段尾部的重绘（承接重叠），总帧数比块宽多
-         这么多。以前气泡报总帧数，用户照着"10 秒 = 240 帧"去拖，块的实际
-         净长只有 184 帧（7.7 秒）—— "拖到 10 秒了怎么还是 7.7 秒"。
-         主数字说净长（和眼睛看到的块一致），总帧数放括号里备查。 */
       const fpsT = (st.film && Number(st.film.fps)) || 24;
-      tip.textContent = `${netNow} 帧 · ${secsIntOfFrames(netNow, fpsT)}s`
-        + (trimN ? `（段总长 ${frames} 帧 · 含 ${trimN} 帧承接重叠）` : "")
-        + (snapped ? " · 松手吸附到 H3 网格" : "")
-        + (frames === cur && nxt > cur
-            ? `（再拖 ${Math.max(1, delta)} 帧到 ${Math.max(1, nxt - trimN)} 帧）` : "");
+      if (isImported) {
+        tip.textContent = `${netNow} 帧 · ${(netNow / fpsT).toFixed(1)}s`
+          + (side === "left"
+            ? `（入点 ${(trimIn / fpsT).toFixed(1)}s / 原片 ${(impTotal / fpsT).toFixed(1)}s）`
+            : `（右裁切 · 入点 ${(trimIn / fpsT).toFixed(1)}s / 原片 ${(impTotal / fpsT).toFixed(1)}s）`);
+      } else {
+        const net0Frames = resizing.net0 + resizing.trimN;
+        const cur = snapH3(Math.round(net0Frames));
+        const nxt = BASE_GRID_UP(cur);
+        const delta = nxt - frames;
+        tip.textContent = `${netNow} 帧 · ${secsIntOfFrames(netNow, fpsT)}s`
+          + (trimN ? `（段总长 ${frames} 帧 · 含 ${trimN} 帧承接重叠）` : "")
+          + (snapped ? " · 松手吸附到 H3 网格" : "")
+          + (frames === cur && nxt > cur
+              ? `（再拖 ${Math.max(1, delta)} 帧到 ${Math.max(1, nxt - trimN)} 帧）` : "");
+      }
       tip.style.left = `${gripX}px`;
     }
     /* 吸附引导线：常驻钉在落点（吸附后的右缘），块跳变时它跟着跳，清楚显示会落在哪 */
@@ -3041,25 +3090,28 @@ export function createFilmMonitor(opts = {}) {
       el.snap.style.display = "";
       el.snap.style.left = `${gripX}px`;
     }
-    /* 拖到视口边缘自动滚动：让 grip 始终可见（Premiere 手感）。 */
-    edgeAutoScroll(gripX);
+    /* 拖到视口边缘自动滚动：传缓存的 vp/curTrackW，彻底避免写 style 后立刻读 offsetWidth 触发强制同步回流。 */
+    edgeAutoScroll(gripX, resizing.vp, resizing.curTrackW);
     resizing.frames = frames;
+    resizing.trimIn = trimIn;
   }
   /* 只有真超宽（缩放态 / 拖段把 track 撑宽）才允许横向滚动。fit 态下
      scrollWidth 会比 clientWidth 大几像素（末帧播放头手柄 / 段尾徽标探出），
      overflow-x:hidden 裁得掉，但若谁去推 scrollLeft，右侧就凭空多出一条
      空白带（20261108 根修：与去掉 absorbTinyOverflow 同一口径）。 */
-  function maxScrollX() {
+  function maxScrollX(cachedVp, cachedTrackW) {
     /* 用内容轨的真实宽度判超宽，不用 band.scrollWidth：后者会被右缘探出的
        几像素算进去，fit 态也 >0，于是「整片全看得见却还能横滚」。 */
-    const vw = Math.max(1, el.band.clientWidth - TRACK_GUTTER);
-    const trackW = el.track ? el.track.offsetWidth : vw;
+    const vw = Math.max(1, (cachedVp || el.band.clientWidth) - TRACK_GUTTER);
+    const trackW = (typeof cachedTrackW === "number")
+      ? cachedTrackW
+      : (el.track ? el.track.offsetWidth : vw);
     return Math.max(0, trackW - vw);
   }
   /* 边缘自动滚动：内容坐标 gripX 相对当前可视区，贴边就推 scrollLeft。 */
-  function edgeAutoScroll(gripX) {
-    if (maxScrollX() <= 1) return;
-    const vp = el.band.clientWidth;
+  function edgeAutoScroll(gripX, cachedVp, cachedTrackW) {
+    if (maxScrollX(cachedVp, cachedTrackW) <= 1) return;
+    const vp = cachedVp || el.band.clientWidth;
     const edge = 46;
     /* 内容 x → 容器内可见 x：左侧还有一列轨道头留白。 */
     const viewX = gripX + TRACK_GUTTER - el.band.scrollLeft;
@@ -3082,39 +3134,34 @@ export function createFilmMonitor(opts = {}) {
 
   async function endResize(e) {
     if (!resizing) return;
-    const { row, items } = resizing;
-    /* ⚠ 关键：松手那一刻的最终位置必须重算一次，不能直接用 resizing.frames。
-       moveResize 有 rAF 节流（每帧只算一次），最后一次 pointermove 常常在
-       resizeRaf 尚未清空的间隙被 `if (resizeRaf) return` 丢弃 —— resizing.frames
-       就停在**倒数第二次**的值。松手用旧值提交，后端认为"没变"，块被 refresh
-       弹回原长 —— 这就是「一拉长就回弹」的真根因（20261013）。
-       用 pointerup 的 clientX 当场重算最终帧数，保证提交的一定是松手位置。 */
+    const { row, items, side, isImported, impTotal, trimIn0 } = resizing;
     if (e && typeof e.clientX === "number") {
       const { x0, scale, net0, trimN } = resizing;
       const dNetRaw = (e.clientX - x0) / scale / tEngine.getPx();
-      resizing.frames = totalOfNet(net0 + dNetRaw, trimN);
+      if (isImported && side === "left") {
+        const maxSpan = Math.max(22, trimIn0 + net0);
+        const fL = snapImportedGrid(Math.round(net0 - dNetRaw), maxSpan);
+        resizing.frames = fL;
+        resizing.trimIn = Math.max(0, (trimIn0 + net0) - fL);
+      } else if (isImported) {
+        const maxAvail = Math.max(22, impTotal - trimIn0);
+        resizing.frames = snapImportedGrid(Math.round(net0 + dNetRaw), maxAvail);
+      } else {
+        resizing.frames = totalOfNet(net0 + dNetRaw, trimN);
+      }
     }
     const frames = resizing.frames;
+    const trimIn = resizing.trimIn;
     resizing = null;
     if (resizeRaf) { cancelAnimationFrame(resizeRaf); resizeRaf = 0; }
     el.band.classList.remove("bzf-resizing");
     const t = el.track.querySelector(".bzf-tip");
     if (t) t.style.display = "none";
     if (el.snap) el.snap.style.display = "none";
-    /* 让 refresh 强制重画所有几何，但**不动**拖动中写的 width/transform：
-       乐观几何（被拖段加宽 + 后续段 translateX 右移）必须一直保持到
-       renderSegs / paintSeams / renderWaveSegs 用档案真值**原子重画**的那一刻。
-       只把各层的重画签名作废（段块 __bzfSig、接缝层 __seamSig），几何一律不碰。
-       （20261013 真机「拖中间段拉长被后一段覆盖」真根因：旧版在 await 网络请求
-       回来后、refresh 重画**之前**就清了后续段的 transform，于是被拖段还是加宽
-       状态、后续段却先弹回原 left，被拖段新长出来的一截被后一段（DOM 靠后、
-       画在上层）压住，这个覆盖窗口会持续整个网络请求。） */
     const invalidateGeom = () => {
       for (const d of segEls.values()) d.__bzfSig = "";
       renderSegs.__seamSig = "";
     };
-    /* refresh 原子重画**之后**的兜底：此时 left/width/transform 都已按档案
-       真值重画过，再扫一遍 transform 只是确保无残留，不会再造成覆盖（位置已对齐）。 */
     const clearGhostAfter = () => {
       for (const it of items) {
         if (it.seg) it.seg.style.transform = "";
@@ -3122,12 +3169,35 @@ export function createFilmMonitor(opts = {}) {
         if (it.rseam) it.rseam.style.transform = "translateX(-50%)";
       }
     };
-    if (!frames || !opts.onResize) { invalidateGeom(); await refresh(); clearGhostAfter(); return; }
+    if (!frames || (!opts.onResize && side !== "left")) { invalidateGeom(); await refresh(); clearGhostAfter(); return; }
     try {
+      if (isImported && side === "left") {
+        const projName = (typeof opts.getName === "function" ? opts.getName() : "") || st.name || "";
+        const resp = await api.fetchApi(`${CHAIN}/trim_imported`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: projName, id: row.clip.id, frames, trim_in_frames: trimIn }),
+        });
+        const data = await resp.json().catch(() => ({}));
+        invalidateGeom();
+        await refresh();
+        clearGhostAfter();
+        if (resp.ok && data && !data.error) {
+          if (typeof opts.onImportSynced === "function") {
+            opts.onImportSynced(row.clip.id, data.to ?? frames, data.width, data.height);
+          }
+        } else if (data && data.error) {
+          note(`左裁切失败：${data.error}`);
+        }
+        return;
+      }
       const res = await opts.onResize(row.clip, frames);
       invalidateGeom();
       await refresh();
       clearGhostAfter();
+      if (isImported && res && !res.error && typeof opts.onImportSynced === "function") {
+        opts.onImportSynced(row.clip.id, res.to ?? frames, res.width, res.height);
+      }
       /* 三种"跟想象不一样"都必须说一声，不然用户只会以为拖动坏了（20261013）：
          ① 后端吸附到了别的格点；② 拖动量没跨过 17 帧网格 —— 松手弹回原长的
          最常见原因，不是 bug 是格点约束；③ 加长被拒 —— 这一段没有续拍存档
@@ -4999,6 +5069,98 @@ export function createFilmMonitor(opts = {}) {
   }
   el.band.tabIndex = -1;            /* 可被 JS focus、收 keydown，但不进 Tab 序 */
   el.band.addEventListener("keydown", onFilmKey);
+
+  /* 时间轴直接拖入外部视频（零新增按钮/参数）：
+     · 拖到空段上：填入该段；拖到已成片段/空白区：按落点插入为新段；
+     · 入库后自动吸附 H3 17k+5 网格，直接拖现有段边缘把手即可裁切，
+       摆在前/中/后位即可自动触发向前续拍、向后续拍或前后同时无缝接续。 */
+  const _VIDEO_DROP_RE = /\.(mp4|mov|m4v|webm|mkv)$/i;
+  const _hasVideoDrag = (dt) => {
+    if (!dt) return false;
+    if (dt.items && dt.items.length) {
+      for (const it of dt.items) {
+        if (it.kind === "file" && (!it.type || it.type.startsWith("video/"))) return true;
+      }
+    }
+    if (dt.files && dt.files.length) {
+      return [...dt.files].some((f) => _VIDEO_DROP_RE.test(f.name || "") || (f.type || "").startsWith("video/"));
+    }
+    return false;
+  };
+  const _clearDropRing = () => { el.band.style.outline = ""; el.band.style.outlineOffset = ""; };
+  el.band.addEventListener("dragover", (e) => {
+    if (!_hasVideoDrag(e.dataTransfer)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+    el.band.style.outline = "2px dashed rgba(10,132,255,0.78)";
+    el.band.style.outlineOffset = "-2px";
+  });
+  el.band.addEventListener("dragleave", (e) => {
+    if (e.target === el.band || !el.band.contains(e.relatedTarget)) _clearDropRing();
+  });
+  el.band.addEventListener("drop", async (e) => {
+    const dt = e.dataTransfer;
+    const file = dt && dt.files && [...dt.files].find(
+      (f) => _VIDEO_DROP_RE.test(f.name || "") || (f.type || "").startsWith("video/")
+    );
+    _clearDropRing();
+    if (!file) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const projName = (typeof opts.getName === "function" ? opts.getName() : "") || st.name || "";
+    if (!projName) return;
+
+    const fd = new FormData();
+    fd.append("name", projName);
+    fd.append("file", file, file.name || "import.mp4");
+
+    /* 判定落点：落到无成片的空段上 → 填该段；若全片仅有一个未成片空段 → 直接复用，绝不多出一段 */
+    const hitSeg = e.target && e.target.closest ? e.target.closest(".bzf-seg") : null;
+    const rows = (st.film && Array.isArray(st.film.clips)) ? st.film.clips : [];
+    let filledId = "";
+    if (hitSeg && hitSeg.dataset && hitSeg.dataset.clipId) {
+      const hitClip = rows.find((c) => c.id === hitSeg.dataset.clipId);
+      if (hitClip && !hitClip.playable) {
+        filledId = hitClip.id;
+      }
+    }
+    if (!filledId && rows.length === 1 && rows[0] && !rows[0].playable) {
+      filledId = rows[0].id;
+    }
+    if (filledId) {
+      fd.append("id", filledId);
+    } else if (rows.length) {
+      let insertAt = rows.length;
+      const segNodes = [...el.segs.querySelectorAll(".bzf-seg")];
+      for (let idx = 0; idx < segNodes.length; idx++) {
+        const r = segNodes[idx].getBoundingClientRect();
+        if (e.clientX < r.left + r.width * 0.5) {
+          insertAt = idx;
+          break;
+        }
+      }
+      fd.append("insert_at", String(insertAt));
+    }
+
+    try {
+      const resp = await api.fetchApi(`${CHAIN}/import_video`, { method: "POST", body: fd });
+      const data = await resp.json().catch(() => ({}));
+      if (resp.ok && data && data.ok) {
+        await refresh();
+        if (typeof opts.onImportSynced === "function") {
+          opts.onImportSynced(data.id, data.frames, data.width, data.height);
+        }
+        if (data.id && typeof opts.onSelect === "function") {
+          opts.onSelect(data.id);
+        }
+      } else if (data && data.error) {
+        console.warn("[Banzhang] 时间轴导入视频失败:", data.error);
+      }
+    } catch (err) {
+      console.warn("[Banzhang] 时间轴导入视频异常:", err);
+    }
+  });
   /* S 键临时关磁吸：pointermove 读不到普通按键状态，这里记一下（不拦截、不影响别的）。 */
   document.addEventListener("keydown", (e) => {
     const t = e.target;

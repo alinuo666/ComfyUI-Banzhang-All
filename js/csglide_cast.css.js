@@ -83,8 +83,8 @@ export const CSS = `
 .gcast-monitor.is-float { min-height: 0; }
 .gcast-monitor .bzfilm { height: 100%; }
 
-/* 采样数据叠在取景器右下角，窄面板按指标换行。 */
-.gcast-stats { position:absolute; right:10px; bottom:9px; z-index:7;
+/* 采样数据叠在取景器右上角，窄面板按指标换行。 */
+.gcast-stats { position:absolute; right:10px; top:9px; z-index:7;
   max-width:calc(100% - 20px); box-sizing:border-box;
   padding:3px 8px; border-radius:6px; background:#0000008c;
   color:#e3e3e3; font-family:ui-monospace,Consolas,monospace;

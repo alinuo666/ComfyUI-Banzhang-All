@@ -963,7 +963,9 @@ export function mountAudioLane(opts = {}) {
       /* 画布缩放补偿：屏幕像素 / DOM 局部像素，与 bz_board_track 同口径。 */
       const rect0 = el.getBoundingClientRect();
       const zoomScale = (el.clientWidth && rect0.width) ? (rect0.width / el.clientWidth) : 1;
-      const move = (ev) => {
+      let lastSig = `${b.from}|${b.to}|${b.srcFrom}|${b.srcTo}`;
+      let dragRaf = 0, lastEv = null;
+      const applyMove = (ev) => {
         const df = Math.round(((ev.clientX - x0) / zoomScale) / ppf);
         if (slipMode) {
           b.from = lo; b.to = lo + lenSrc;
@@ -999,12 +1001,28 @@ export function mountAudioLane(opts = {}) {
           b.srcTo = Math.max(s0 + 1, Math.min(e1 + (to - t1), srcMax));
         }
         clampBlockToSeg(b);
+        const sig = `${b.from}|${b.to}|${b.srcFrom}|${b.srcTo}`;
+        if (sig === lastSig) return;
+        lastSig = sig;
         b.manual = true; b._dragged = true;
         t.edited = true;
         placeBlock(b);
         paintBlock(b);
       };
-      const up = () => {
+      const move = (ev) => {
+        lastEv = ev;
+        if (dragRaf) return;
+        dragRaf = requestAnimationFrame(() => {
+          dragRaf = 0;
+          const evNow = lastEv; lastEv = null;
+          if (evNow) applyMove(evNow);
+        });
+      };
+      const up = (ev) => {
+        if (dragRaf) { cancelAnimationFrame(dragRaf); dragRaf = 0; }
+        const finEv = (ev && typeof ev.clientX === "number") ? ev : lastEv;
+        lastEv = null;
+        if (finEv) applyMove(finEv);
         el.removeEventListener("pointermove", move);
         el.removeEventListener("pointerup", up);
         el.removeEventListener("pointercancel", up);

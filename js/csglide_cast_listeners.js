@@ -65,11 +65,16 @@ export function installListeners(ui) {
     /* store 快照里哪些段已有成片；快照还没拉到（null）时退化为"登记过 clip
        且尺寸仍旧"也算，宁可多提示一次，不可漏报。 */
     let playableIds = null;
+    let importedRows = [];
     try {
       const sf = bzStore.film(p.name);
       if (sf && Array.isArray(sf.clips)) {
+        importedRows = sf.clips.filter((c) => c && c.source === "imported" && (c.id || c.clip));
+        const impSet = new Set(importedRows.map((c) => c.id || c.clip));
         playableIds = new Set(
-          sf.clips.filter((c) => c && c.playable).map((c) => c.clip || c.id)
+          sf.clips
+            .filter((c) => c && c.playable && !impSet.has(c.id || c.clip))
+            .map((c) => c.clip || c.id)
         );
       }
     } catch { /* store 不可用不影响同步本身 */ }
@@ -92,6 +97,42 @@ export function installListeners(ui) {
     syncRefSizeToAll(true);
     for (const sh of p.shots) {
       if (sh && sh.clip && sh.state) persistClipState(sh.clip, sh.state);
+    }
+    /* 外部导入视频段：画布尺寸变更时自动从母本按新尺寸无损重转（防抖 260ms） */
+    if (importedRows.length > 0 && nw >= 64 && nh >= 64) {
+      clearTimeout(syncCanvasToAll._impTimer);
+      const projName = p.name;
+      const targets = importedRows.map((c) => ({
+        id: c.id || c.clip,
+        frames: Number(c.frames) || 0,
+        trim_in_frames: Number(c.trim_in_frames) || 0,
+      }));
+      syncCanvasToAll._impTimer = setTimeout(async () => {
+        let updated = 0;
+        for (const t of targets) {
+          try {
+            const resp = await api.fetchApi("/cglide/chain/trim_imported", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                name: projName,
+                id: t.id,
+                frames: t.frames,
+                trim_in_frames: t.trim_in_frames,
+                width: nw,
+                height: nh,
+              }),
+            });
+            const data = await resp.json().catch(() => ({}));
+            if (resp.ok && data && data.changed) updated++;
+          } catch (err) {
+            console.warn("[Banzhang] 导入视频跟随画布重转失败:", err);
+          }
+        }
+        if (updated > 0 && ui.monitor && typeof ui.monitor.refresh === "function") {
+          ui.monitor.refresh();
+        }
+      }, 260);
     }
     if (stale > 0) {
       flash(`⚠ 画布已整片改为 ${nw}×${nh}：有 ${stale} 段是按旧尺寸渲染的，`

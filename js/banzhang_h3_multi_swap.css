@@ -1,0 +1,736 @@
+/* H3 多角色替换 · Apple HIG 极简紧凑深色风格（限定作用域 .bzms-studio） */
+.bzms-studio {
+    --bz-bg: #1c1c1e;
+    --bz-card: #26262a;
+    --bz-panel: #141416;
+    --bz-line: rgba(255, 255, 255, 0.09);
+    --bz-line-strong: rgba(255, 255, 255, 0.14);
+    --bz-text: #f5f5f7;
+    --bz-muted: #98989f;
+    --bz-blue: #0a84ff;
+    --bz-blue-hover: #2b95ff;
+    --bz-green: #30d158;
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 14px;
+    background: var(--bz-bg);
+    color: var(--bz-text);
+    border: 1px solid var(--bz-line-strong);
+    border-radius: 16px;
+    font: 12.5px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "Microsoft YaHei", sans-serif;
+    user-select: none;
+    color-scheme: dark;
+    overflow: hidden;
+}
+
+.bzms-studio *,
+.bzms-dialog * {
+    box-sizing: border-box;
+}
+
+.bzms-studio > * {
+    flex-shrink: 0;
+}
+
+.bzms-studio small {
+    color: var(--bz-muted);
+    font-size: 11px;
+}
+
+/* 顶部标题栏 */
+.bzms-heading {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+}
+
+.bzms-logo {
+    display: grid;
+    place-items: center;
+    width: 34px;
+    height: 34px;
+    flex: none;
+    background: #2c2c30;
+    border: 1px solid var(--bz-line-strong);
+    border-radius: 9px;
+    font-weight: 700;
+    font-size: 14px;
+    letter-spacing: -0.4px;
+    color: var(--bz-text);
+}
+
+.bzms-title {
+    flex: 1;
+    min-width: 0;
+}
+
+.bzms-title h1 {
+    font-size: 15px;
+    margin: 0;
+    font-weight: 600;
+    letter-spacing: -0.1px;
+    line-height: 1.2;
+}
+
+.bzms-title small {
+    display: block;
+    font-size: 10px;
+    letter-spacing: 1px;
+    margin-top: 1px;
+}
+
+.bzms-head-right {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: none;
+}
+
+.bzms-studio button,
+.bzms-dialog > button {
+    font: inherit;
+    cursor: pointer;
+    border: 1px solid var(--bz-line-strong);
+    background: #2c2c30;
+    border-radius: 8px;
+    color: var(--bz-text);
+    padding: 6px 10px;
+    transition: background 0.14s, border-color 0.14s, opacity 0.14s;
+}
+
+.bzms-studio button:hover,
+.bzms-dialog > button:hover {
+    background: #3a3a40;
+}
+
+.bzms-studio button:focus-visible,
+.bzms-studio input:focus-visible {
+    outline: 2px solid #64a8ff;
+    outline-offset: 2px;
+}
+
+.bzms-studio button:disabled {
+    opacity: 0.38;
+    cursor: not-allowed;
+}
+
+.bzms-studio .bzms-popout {
+    padding: 4px 8px;
+    font-size: 11px;
+    color: #c8c8cf;
+    border-radius: 7px;
+}
+
+/* Apple 风格分段控件 */
+.bzms-segments {
+    display: flex;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 9px;
+    background: var(--bz-panel);
+    border: 1px solid var(--bz-line);
+}
+
+.bzms-segments button {
+    flex: 1;
+    min-width: 0;
+    white-space: nowrap;
+    border: 0;
+    background: transparent;
+    color: var(--bz-muted);
+    padding: 5px 8px;
+    font-size: 12px;
+    font-weight: 500;
+    border-radius: 7px;
+}
+
+.bzms-segments button.active {
+    background: #3a3a40;
+    color: #ffffff;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+/* 预览卡片（画布 + 内嵌播放条 + 滑条 + 帧信息） */
+.bzms-preview {
+    background: var(--bz-panel);
+    border: 1px solid var(--bz-line);
+    border-radius: 12px;
+    padding: 7px;
+}
+
+.bzms-viewport {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    background: #1c1d21;
+    border-radius: 7px;
+}
+
+.bzms-canvas {
+    display: block;
+    max-width: 100%;
+    max-height: 100%;
+    width: auto;
+    height: auto;
+    cursor: crosshair;
+}
+
+.bzms-overlay-tag {
+    position: absolute;
+    left: 7px;
+    bottom: 6px;
+    padding: 2px 7px;
+    border-radius: 5px;
+    background: rgba(20, 20, 22, 0.72);
+    color: #c5c5cc;
+    font-size: 10px;
+    pointer-events: none;
+}
+
+.bzms-transport {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin: 5px 0 2px;
+}
+
+.bzms-transport button {
+    padding: 2px 8px;
+    border: 0;
+    background: transparent;
+    color: var(--bz-text);
+    font-size: 11.5px;
+}
+
+.bzms-transport button:hover {
+    background: #2c2c30;
+}
+
+.bzms-transport .bzms-spacer {
+    flex: 1;
+}
+
+.bzms-transport small {
+    font-variant-numeric: tabular-nums;
+    font-size: 11px;
+}
+
+.bzms-range {
+    width: 100%;
+    accent-color: var(--bz-blue);
+    margin: 2px 0 0;
+    display: block;
+    height: 14px;
+}
+
+.bzms-meta-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 4px;
+    padding: 0 2px;
+    font-variant-numeric: tabular-nums;
+}
+
+.bzms-hint {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    color: var(--bz-muted);
+    font-size: 11px;
+}
+
+.bzms-hint button {
+    font-size: 11px;
+    padding: 2px 7px;
+}
+
+.bzms-objects,
+.bzms-lost {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    align-items: center;
+    max-height: 76px;
+    overflow: auto;
+}
+
+.bzms-objects:empty,
+.bzms-lost:empty {
+    display: none;
+}
+
+.bzms-objects button,
+.bzms-lost button {
+    font-size: 11px;
+    padding: 3px 7px;
+}
+
+/* 角色绑定区 */
+.bzms-sec-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+}
+
+.bzms-sec-head span {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--bz-text);
+}
+
+.bzms-tools {
+    display: flex;
+    gap: 4px;
+    flex-wrap: wrap;
+}
+
+.bzms-tools button {
+    font-size: 10.5px;
+    padding: 3px 7px;
+    border-radius: 6px;
+    color: #d1d1d6;
+}
+
+.bzms-tools button.active {
+    border-color: #ffd60a;
+    color: #ffd60a;
+    background: rgba(255, 214, 10, 0.1);
+}
+
+.bzms-cards {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+}
+
+.bzms-card {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 7px;
+    border: 1px solid var(--bz-line);
+    border-radius: 10px;
+    background: var(--bz-card);
+    min-width: 0;
+    cursor: pointer;
+    transition: border-color 0.14s, background 0.14s;
+}
+
+.bzms-card.active {
+    border-color: var(--slot);
+    box-shadow: inset 0 0 0 1px var(--slot);
+    background: color-mix(in srgb, var(--slot) 9%, #26262a);
+}
+
+.bzms-card-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    min-width: 0;
+}
+
+.bzms-card-top b {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--bz-text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.bzms-card-pair {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+}
+
+.bzms-thumb-person {
+    width: 44px;
+    height: 46px;
+    border-radius: 7px;
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    background: color-mix(in srgb, var(--slot) 16%, #1c1c1e);
+    color: var(--slot);
+    flex: 1;
+}
+
+.bzms-thumb-person svg {
+    width: 24px;
+    height: 28px;
+}
+
+.bzms-thumb-person img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    background: #1c1c1f;
+}
+
+.bzms-card-sub {
+    display: block;
+    font-size: 10px;
+    color: var(--bz-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    text-align: center;
+}
+
+.bzms-arrow {
+    color: #636369;
+    font-size: 11px;
+    flex: none;
+}
+
+.bzms-target {
+    position: relative;
+    height: 46px;
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px dashed rgba(255, 255, 255, 0.22);
+    border-radius: 7px;
+    overflow: hidden;
+    background: #1c1c1f;
+    color: #c8c8cf;
+    font-size: 10px;
+    line-height: 1.2;
+    text-align: center;
+    cursor: pointer;
+    padding: 2px;
+}
+
+.bzms-target:hover {
+    border-color: var(--bz-blue);
+    color: #ffffff;
+}
+
+.bzms-target img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    position: absolute;
+    inset: 0;
+    background: #1c1c1f;
+}
+
+.bzms-target-badge {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    background: rgba(20, 20, 22, 0.8);
+    color: #e5e5ea;
+    font-size: 9px;
+    padding: 1px 2px;
+    text-align: center;
+}
+
+.bzms-studio .bzms-clear-slot {
+    border: 0;
+    background: transparent;
+    padding: 0 4px;
+    font-size: 13px;
+    line-height: 1;
+    color: var(--bz-muted);
+    flex: none;
+}
+
+.bzms-studio .bzms-clear-slot:hover {
+    color: #ffffff;
+    background: #3a3a40;
+}
+
+/* 引导设置 */
+.bzms-settings-card {
+    background: var(--bz-card);
+    border: 1px solid var(--bz-line);
+    border-radius: 11px;
+    padding: 8px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.bzms-row-mode {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.bzms-row-mode .bzms-segments {
+    flex: 1;
+}
+
+.bzms-toggle-wrap {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12px;
+    color: var(--bz-text);
+    white-space: nowrap;
+    cursor: pointer;
+    flex: none;
+}
+
+/* Apple iOS 胶囊开关 */
+.bzms-switch {
+    position: relative;
+    width: 36px;
+    height: 20px;
+    appearance: none;
+    -webkit-appearance: none;
+    background: #3a3a40;
+    border-radius: 999px;
+    border: 0;
+    outline: none;
+    cursor: pointer;
+    transition: background 0.18s ease;
+    flex: none;
+    margin: 0;
+}
+
+.bzms-switch::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: #ffffff;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+    transition: transform 0.18s ease;
+}
+
+.bzms-switch:checked {
+    background: var(--bz-green);
+}
+
+.bzms-switch:checked::after {
+    transform: translateX(16px);
+}
+
+.bzms-row-params {
+    display: grid;
+    grid-template-columns: 1.4fr 1fr 1fr;
+    gap: 6px;
+    padding-top: 8px;
+    border-top: 1px solid var(--bz-line);
+}
+
+.bzms-param-cell {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    background: #1c1c1f;
+    border: 1px solid var(--bz-line);
+    border-radius: 8px;
+    padding: 4px 8px;
+    font-size: 11px;
+    color: #d1d1d6;
+    min-width: 0;
+}
+
+.bzms-pose-source[hidden] {
+    display: none;
+}
+
+.bzms-pose-source select {
+    min-width: 0;
+    background: #1c1c1f;
+    color: var(--bz-text);
+    border: 1px solid var(--bz-line);
+    border-radius: 6px;
+    padding: 4px 6px;
+    font: inherit;
+}
+
+.bzms-param-cell input[type="number"] {
+    width: 46px;
+    background: transparent;
+    border: 0;
+    color: var(--bz-text);
+    text-align: right;
+    font: inherit;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    padding: 2px 0;
+}
+
+.bzms-param-cell input[type="text"] {
+    width: 72px;
+    min-width: 0;
+    flex: 1;
+    background: transparent;
+    border: 0;
+    color: var(--bz-text);
+    text-align: right;
+    font: inherit;
+    font-weight: 500;
+    padding: 2px 0;
+}
+
+.bzms-prompt-input {
+    width: 100%;
+    min-height: 44px;
+    max-height: 86px;
+    resize: vertical;
+    background: #1c1c1f;
+    border: 1px solid var(--bz-line);
+    border-radius: 8px;
+    color: var(--bz-text);
+    font: 11.5px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Microsoft YaHei", sans-serif;
+    padding: 6px 8px;
+    user-select: text;
+}
+
+.bzms-prompt-input::placeholder {
+    color: #6e6e75;
+}
+
+/* 底部操作区 */
+.bzms-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+}
+
+.bzms-actions button {
+    padding: 8px 10px;
+    font-size: 12.5px;
+    font-weight: 500;
+    border-radius: 9px;
+}
+
+.bzms-studio .bzms-primary {
+    grid-column: span 2;
+    background: var(--bz-blue);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    color: #ffffff;
+    font-weight: 600;
+    padding: 10px;
+}
+
+.bzms-studio .bzms-primary:hover {
+    background: var(--bz-blue-hover);
+}
+
+.bzms-progress {
+    width: 100%;
+    height: 3px;
+    margin-top: -4px;
+    accent-color: var(--bz-blue);
+    opacity: 0;
+    transition: opacity 0.15s;
+}
+
+.bzms-busy .bzms-progress {
+    opacity: 1;
+}
+
+.bzms-status-bar {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    margin-top: -4px;
+}
+
+.bzms-status {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    color: var(--bz-muted);
+    font-size: 11px;
+    overflow-wrap: anywhere;
+}
+
+.bzms-status::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    flex: none;
+    background: var(--bz-green);
+}
+
+.bzms-status.bzms-error {
+    color: #ff6961;
+}
+
+.bzms-status.bzms-error::before {
+    background: #ff453a;
+}
+
+.bzms-studio .bzms-unlock {
+    display: none;
+    border: 0;
+    background: transparent;
+    color: #64a8ff;
+    font-size: 11px;
+    padding: 0 4px;
+    text-decoration: underline;
+}
+
+.bzms-busy .bzms-unlock {
+    display: inline;
+}
+
+/* 忙碌锁态 */
+.bzms-busy .bzms-actions,
+.bzms-busy .bzms-cards,
+.bzms-busy .bzms-tools,
+.bzms-busy .bzms-settings-card,
+.bzms-busy .bzms-segments {
+    opacity: 0.48;
+    pointer-events: none;
+}
+
+/* 独立工作室弹窗 */
+.bzms-dialog {
+    background: #1c1c1e;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 18px;
+    padding: 12px;
+    color: #f5f5f7;
+    width: min(540px, 96vw);
+    max-height: 95vh;
+    overflow: auto;
+    box-shadow: 0 24px 72px rgba(0, 0, 0, 0.65);
+}
+
+.bzms-dialog::backdrop {
+    background: rgba(0, 0, 0, 0.6);
+    backdrop-filter: blur(4px);
+}
+
+.bzms-dialog > button {
+    display: block;
+    margin-left: auto;
+    margin-bottom: 8px;
+}
+
+.bzms-dialog > .bzms-studio {
+    border: 0;
+    padding: 2px;
+}

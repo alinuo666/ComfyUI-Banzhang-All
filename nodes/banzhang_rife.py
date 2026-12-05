@@ -271,7 +271,7 @@ class BanZhang_RIFE_Interpolation:
         encoder = StreamEncoder(width, height, out_fps, audio, source_video_for_copy,
                                 out_frames)
         try:
-            interp(frames(), total_in, multiplier, fp16, encoder.write, progress)
+            cuts = interp(frames(), total_in, multiplier, fp16, encoder.write, progress) or 0
             encoder.close()
         except BaseException:
             encoder.abort()
@@ -281,8 +281,9 @@ class BanZhang_RIFE_Interpolation:
 
         out = video_from_file(encoder.path)
         audio_note = "音轨从源视频直拷" if encoder.source else "无音轨"
+        cut_note = f"，跳过 {cuts} 处切镜防叠影" if cuts else ""
         note = (f"{引擎名}｜{total_in} 源帧 {float(src_fps):g}→{float(out_fps):g}fps"
-                f"（{multiplier} 倍），{mode}，{audio_note}")
+                f"（{multiplier} 倍），{mode}，{audio_note}{cut_note}")
         return out, note
 
     # ------------------------------------------------------------ 图像分支
@@ -301,7 +302,7 @@ class BanZhang_RIFE_Interpolation:
 
         encoder = StreamEncoder(width, height, out_fps)
         try:
-            interp(frames(), total_in, multiplier, fp16, encoder.write, progress)
+            cuts = interp(frames(), total_in, multiplier, fp16, encoder.write, progress) or 0
             encoder.close()
         except BaseException:
             encoder.abort()
@@ -310,8 +311,9 @@ class BanZhang_RIFE_Interpolation:
             gc.collect()
 
         out = video_from_file(encoder.path)
+        cut_note = f"，跳过 {cuts} 处切镜防叠影" if cuts else ""
         note = (f"{引擎名}｜{total_in} 帧 @{float(src_fps):g}→{float(out_fps):g}fps"
-                f"（{multiplier} 倍），流式插帧编码（图像批次无音轨）")
+                f"（{multiplier} 倍），流式插帧编码（图像批次无音轨）{cut_note}")
         return out, note
 
 

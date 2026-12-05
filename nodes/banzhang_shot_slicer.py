@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+from collections import OrderedDict
 import copy
 import hashlib
 import json
@@ -28,6 +29,24 @@ _SENSITIVITY_MAP = {
     "灵敏(20)": 20.0,
     "保守(35)": 35.0,
 }
+
+# 切镜检测结果 LRU 缓存：同一视频在第 2~N 段自动续跑时直接复用，跳过重复全片 HSV 计算
+_SCENE_CUTS_CACHE: OrderedDict = OrderedDict()
+_SCENE_CUTS_CACHE_MAX = 4
+
+
+def _scene_cache_key(images: torch.Tensor, threshold: float, min_scene_len: int) -> tuple:
+    T = int(images.shape[0])
+    h = hashlib.sha1()
+    h.update(f"{tuple(images.shape)}|{images.dtype}".encode("utf-8"))
+    sample_n = min(8, T)
+    idxs = sorted({int(round(i * (T - 1) / max(1, sample_n - 1))) for i in range(sample_n)})
+    for idx in idxs:
+        f = images[idx]
+        step_y = max(1, int(f.shape[0]) // 16)
+        step_x = max(1, int(f.shape[1]) // 16)
+        h.update(f[::step_y, ::step_x, :3].detach().cpu().numpy().tobytes())
+    return (h.hexdigest(), round(float(threshold), 3), int(min_scene_len))
 
 
 def align_h3_frames(n: int) -> int:
@@ -69,6 +88,12 @@ def detect_scene_cuts(images: torch.Tensor, threshold: float = 27.0, min_scene_l
     if T <= min_scene_len:
         return [(0, T)]
 
+    ckey = _scene_cache_key(images, threshold, min_scene_len)
+    cached = _SCENE_CUTS_CACHE.get(ckey)
+    if cached is not None:
+        _SCENE_CUTS_CACHE.move_to_end(ckey)
+        return list(cached)
+
     small = _downsample_u8(images)
     cuts: list[int] = []
     used_scenedetect = False
@@ -109,7 +134,11 @@ def detect_scene_cuts(images: torch.Tensor, threshold: float = 27.0, min_scene_l
                     last_cut = i
 
     bounds = [0] + sorted(set(c for c in cuts if 1 <= c < T)) + [T]
-    return [(bounds[i], bounds[i + 1]) for i in range(len(bounds) - 1) if bounds[i + 1] > bounds[i]]
+    shots = [(bounds[i], bounds[i + 1]) for i in range(len(bounds) - 1) if bounds[i + 1] > bounds[i]]
+    _SCENE_CUTS_CACHE[ckey] = shots
+    while len(_SCENE_CUTS_CACHE) > _SCENE_CUTS_CACHE_MAX:
+        _SCENE_CUTS_CACHE.popitem(last=False)
+    return list(shots)
 
 
 def build_segments(
@@ -540,12 +569,21 @@ class BanZhang_ShotMerger:
             if start + ov != cursor or end - start != len(arr) or end > total_frames:
                 raise ValueError(f"第 {s['index']} 段的帧范围与分镜清单不一致。")
             if ov:
-                # 余弦权重平滑羽化重叠区
-                alpha = (0.5 - 0.5 * np.cos(np.linspace(0.0, np.pi, ov + 2, dtype=np.float32)[1:-1]))
-                alpha = alpha[:, None, None, None]
+                # 1) 同镜头重叠区通道均值/方差对齐：消除相邻段之间的轻微亮度/色温闪跳
                 prev_slice = merged[cursor - ov:cursor].astype(np.float32)
                 next_slice = arr[:ov].astype(np.float32)
-                blended = np.clip(np.rint(prev_slice * (1.0 - alpha) + next_slice * alpha), 0, 255).astype(np.uint8)
+                prev_mean = prev_slice.mean(axis=(0, 1, 2), keepdims=True)
+                next_mean = next_slice.mean(axis=(0, 1, 2), keepdims=True)
+                prev_std = prev_slice.std(axis=(0, 1, 2), keepdims=True)
+                next_std = next_slice.std(axis=(0, 1, 2), keepdims=True)
+                c_scale = np.clip(prev_std / (next_std + 1e-4), 0.92, 1.08)
+                c_shift = np.clip(prev_mean - next_mean * c_scale, -18.0, 18.0)
+                next_aligned = np.clip(next_slice * c_scale + c_shift, 0.0, 255.0)
+
+                # 2) 余弦权重平滑羽化重叠区
+                alpha = (0.5 - 0.5 * np.cos(np.linspace(0.0, np.pi, ov + 2, dtype=np.float32)[1:-1]))
+                alpha = alpha[:, None, None, None]
+                blended = np.clip(np.rint(prev_slice * (1.0 - alpha) + next_aligned * alpha), 0, 255).astype(np.uint8)
                 merged[cursor - ov:cursor] = blended
                 prefix = _reentry_prefix(prefix_path, prompt, manifest.get("slicer_node_id"),
                                          frame_shape, s["valid_len"])
@@ -553,7 +591,19 @@ class BanZhang_ShotMerger:
                     count = min(ov, len(prefix))
                     merged[start:start + count] = prefix[:count]
                 del prefix
-            merged[cursor:end] = arr[ov:]
+
+                # 3) 对后段主体前 24 帧平滑衰减色温对齐，自然过渡到后段真实光影
+                rest = arr[ov:]
+                merged[cursor:end] = rest
+                ramp = min(24, len(rest))
+                if ramp > 0 and (np.abs(c_shift).max() > 0.5 or np.abs(c_scale - 1.0).max() > 0.005):
+                    w = np.linspace(1.0, 0.0, ramp + 1, dtype=np.float32)[:-1][:, None, None, None]
+                    eff_scale = 1.0 + (c_scale - 1.0) * w
+                    eff_shift = c_shift * w
+                    head_f = rest[:ramp].astype(np.float32)
+                    merged[cursor:cursor + ramp] = np.clip(np.rint(head_f * eff_scale + eff_shift), 0, 255).astype(np.uint8)
+            else:
+                merged[cursor:end] = arr[ov:]
             cursor = end
             del arr
         if cursor != total_frames:

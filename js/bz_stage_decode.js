@@ -52,14 +52,13 @@ export function decodeStage(output, nodeId, maxHops = 16) {
     if (!frontier.length) break;
     const nxt = [];
     for (const [nid, outIdx] of frontier) {
-      if (seen.has(nid) || nid === me) continue;
-      seen.add(nid);
+      if (nid === me) continue;
       const spec = graph[nid] || {};
       const cls = String(spec.class_type || "");
-      if (UPSCALE_TYPES.includes(cls)) upscales.add(nid);
       if (CAST_TYPES.includes(cls)) {
+        // 同一导演台常同时经条件口(2)与读档口(9/11)连到下游，不能按 nid 去重跳过后续端口。
         let b = CAST_PORT_BASE[Number(outIdx)];
-        if (Number(outIdx) === 12) {
+        if (Number(outIdx) === 11) {
           try {
             const raw = spec.inputs?.h3_data || "{}";
             const data = typeof raw === "string" ? JSON.parse(raw) : raw;
@@ -71,6 +70,9 @@ export function decodeStage(output, nodeId, maxHops = 16) {
         base = Math.max(base, b === undefined ? 0 : b);
         continue;
       }
+      if (seen.has(nid)) continue;
+      seen.add(nid);
+      if (UPSCALE_TYPES.includes(cls)) upscales.add(nid);
       for (const v of inputLinks(spec)) nxt.push([String(v[0]), v[1]]);
     }
     frontier = nxt;

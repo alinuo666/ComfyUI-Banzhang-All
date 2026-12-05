@@ -505,17 +505,33 @@ export function installShots(ui) {
       s.slots = blankState().slots;
       s.cont = { mode: "latent", frames: 22 };
       const shot = { id: s.chain.shot, name: "", state: s };
-      p.shots.splice(i + 1, 0, shot);
-      p.idx = i + 1;
-      /* 全片共用：整片一副架面，插段不该清空它 —— 否则参考图凭空消失。
-         按段记忆模式仍按原样清空新段，让用户自己摆图。 */
+      /* 插段承接左边那段继续演：默认继承左边段（或当前架面）的参考素材，
+         不再清空媒体架（与「接一段」「复制」保持一致；提示词仍清空方便写新剧情）。 */
       const rn = rackNodeOf(ui.node);
       const sharedRack = !!(rn && rn.gmr && rn.gmr.st && rn.gmr.st.shared);
-      if (!sharedRack) clearRackSeg(shot.id);
+      const srcKey = base ? (base.clip || base.id) : "";
+      const baseSnap = (base && base.rack && rackHasFile(base.rack))
+        ? clone(base.rack) : rackSnapshot();
+      if (baseSnap) shot.rack = baseSnap;
+      p.shots.splice(i + 1, 0, shot);
+      p.idx = i + 1;
+      if (!sharedRack) {
+        const srcMem = srcKey && rn && rn.gmr && rn.gmr.st && rn.gmr.st.segs
+          ? rn.gmr.st.segs[String(srcKey)] : null;
+        if (srcKey && srcMem && rackHasFile(srcMem)) {
+          copyRackSeg(srcKey, shot.id);
+          if (!switchRackSeg(shot.id)) ui.restoreShotRack(shot);
+        } else if (shot.rack && rackHasFile(shot.rack)) {
+          ui.restoreShotRack(shot);
+        } else {
+          clearRackSeg(shot.id);
+        }
+      }
       copyDeskSeg("", shot.id);
       ui.load(JSON.stringify(s));
       ui.commit();
       ui.paintSegTools();
+      broadcastSeg("seg");
       ui.lanesFlash(`已插入第 ${i + 2} 段（承接第 ${i + 1} 段）—— 正在绑定中央段…`);
       const receipt = await bindShotSegment(
         shot, "insert_after", base ? (base.clip || base.id) : "");
@@ -604,7 +620,7 @@ export function installShots(ui) {
     const rn = rackNodeOf(ui.node);
     const state = clone(shot.state || {});
     let rack = emptyRackSnap();
-    if (action === "duplicate") {
+    if (action === "duplicate" || action === "insert_after") {
       if (rn && rn.gmr && rn.gmr.st && rn.gmr.st.segs && rn.gmr.st.segs[shot.id]) {
         rack = clone(rn.gmr.st.segs[shot.id]);
       } else if (shot.rack) {

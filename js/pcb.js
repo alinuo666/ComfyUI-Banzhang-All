@@ -39,6 +39,144 @@ function activeGraph() {
 // produced and which obstacles it was working from.
 const dbg = { on: false };
 
+// PCB 脉冲光点状态：按需驱动背景连线层重绘，无选中连线 / 离开 PCB 模式 / 缩太小 / 切后台时自动停转
+const pulse = {
+  raf: 0,
+  lastTick: 0,
+  nowSec: 0,
+  drewPulsed: false,
+  selectedIds: new Set()
+};
+
+function syncSelectedIds(canvas) {
+  pulse.selectedIds.clear();
+  const sel = canvas?.selected_nodes;
+  if (!sel) return;
+  if (sel instanceof Map) {
+    for (const [k, node] of sel) {
+      if (node) pulse.selectedIds.add(String(node.id ?? k));
+    }
+    return;
+  }
+  for (const k in sel) {
+    const node = sel[k];
+    if (node) pulse.selectedIds.add(String(node.id ?? k));
+  }
+}
+
+function linkShouldPulse(link) {
+  if (!conf.pulse) return false;
+  if (!conf.pulseOnlySelected) return true;
+  if (pulse.selectedIds.size === 0) return false;
+  const g = activeGraph();
+  const idNum = Number(link.id);
+  const llink = g?._links?.get?.(idNum) ?? g?.links?.[link.id] ?? g?.links?.[idNum];
+  if (!llink) return false;
+  return (
+    pulse.selectedIds.has(String(llink.origin_id)) ||
+    pulse.selectedIds.has(String(llink.target_id))
+  );
+}
+
+function pulseZoomAlpha() {
+  const scale = app.canvas?.ds?.scale ?? 1;
+  if (scale <= 0.22) return 0;
+  if (scale >= 0.36) return 1;
+  return (scale - 0.22) / 0.14;
+}
+
+function shouldAnimatePulse() {
+  if (!active() || !conf.pulse || document.hidden) return false;
+  if (!app.canvas || pulseZoomAlpha() <= 0) return false;
+  return pulse.drewPulsed;
+}
+
+function pulseTick(ts) {
+  pulse.raf = 0;
+  if (!shouldAnimatePulse()) return;
+  const c = app.canvas;
+  // 交互期间（拖节点 / 拖画布 / 改节点尺寸）不主动插手重绘，把帧权完全让给核心交互
+  if (!c.pointer?.isDown && !c.resizing_node && !c.dragging_canvas) {
+    const fps = Math.max(5, Math.min(60, Number(conf.pulseFps) || 30));
+    if (ts - pulse.lastTick >= 1000 / fps) {
+      pulse.lastTick = ts;
+      // 仅标脏背景连线层（与 pointerup / Alt+P 一致），不触碰前景节点与 Vue DOM 容器
+      activeGraph()?.setDirtyCanvas(false, true);
+    }
+  }
+  pulse.raf = requestAnimationFrame(pulseTick);
+}
+
+function ensurePulseLoop() {
+  if (pulse.raf || !shouldAnimatePulse()) return;
+  pulse.raf = requestAnimationFrame(pulseTick);
+}
+
+// 沿已构建的圆角 Path2D 叠画精致微光脉冲：零 shadowBlur、零路径重建，100% 贴合拐角弧线
+// 严格保持原线宽与小光点尺寸，不用 lighter 避免叠爆成粗白带
+function drawPulse(ctx, path, link, baseWidth, color) {
+  if (!conf.pulse) return;
+  const zoomAlpha = pulseZoomAlpha();
+  if (zoomAlpha <= 0) return;
+  const total = link.__route?.m?.total ?? 0;
+  if (total < 24) return;
+
+  const tail = Math.max(8, Number(conf.pulseTail) || 30);
+  const speed = Math.max(10, Number(conf.pulseSpeed) || 96);
+  const spacing = Math.max(tail * 2.8, Number(conf.pulseSpacing) || 220);
+  // 短线单颗优雅穿过并留呼吸间隔，长线按固定间距均匀分布
+  const period = total < spacing ? Math.max(total + 56, 130) : spacing;
+
+  // 基于 link.id 的确定性黄金比例相位偏移，各条线错落流动、互不齐步
+  const idNum = Number(link.id) || 0;
+  const phaseFrac = (((idNum * 2654435761) >>> 0) % 10000) / 10000;
+  const headPos = ((pulse.nowSec * speed + phaseFrac * period) % period + period) % period;
+
+  const baseAlpha = zoomAlpha * (typeof ctx.globalAlpha === "number" ? ctx.globalAlpha : 1);
+  if (baseAlpha <= 0.01) return;
+
+  // 脉冲尺寸上限钳制，避免核心高亮加粗连线时把光点一起撑大
+  const pw = Math.min(baseWidth, 1.8);
+  const l1 = Math.min(tail, period * 0.45);
+  const l2 = l1 * 0.42;
+  const lCore = 2.0;
+
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+
+  // 1. 远段纤细流光尾（与底线同宽，绝不撑粗线条，在任意底色上提亮一阶显出拖尾）
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = pw;
+  ctx.globalAlpha = baseAlpha * 0.28;
+  ctx.setLineDash([l1, period - l1]);
+  ctx.lineDashOffset = -(headPos - l1);
+  ctx.stroke(path);
+
+  // 2. 近核高光尾段（与底线同宽，平滑过渡至光点核心，方向感清晰）
+  ctx.lineWidth = pw;
+  ctx.globalAlpha = baseAlpha * 0.56;
+  ctx.setLineDash([l2, period - l2]);
+  ctx.lineDashOffset = -(headPos - l2);
+  ctx.stroke(path);
+
+  // 3. 头部极轻薄本色微晕（克制收紧在 pw * 2.2，仅给小光珠增加通透空气感）
+  const lHalo = 0.2;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = pw * 2.2;
+  ctx.globalAlpha = baseAlpha * 0.34;
+  ctx.setLineDash([lHalo, period - lHalo]);
+  ctx.lineDashOffset = -(headPos - 1.0);
+  ctx.stroke(path);
+
+  // 4. 前端精致小光珠（仅比底线略微饱满一点，晶莹清晰不发虚）
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = Math.max(1.4, pw * 1.35);
+  ctx.globalAlpha = baseAlpha * 0.96;
+  ctx.setLineDash([lCore, period - lCore]);
+  ctx.lineDashOffset = -(headPos - lCore);
+  ctx.stroke(path);
+}
+
 function drawDebug(canvas, ctx) {
   const k = 1 / (canvas.ds?.scale ?? 1);
   const routes = debugRoutes();
@@ -92,7 +230,13 @@ function tryPatch() {
   canvasProto.drawConnections = function (ctx) {
     // A throw escaping drawConnections leaves core's is_rendering flag stuck and the
     // canvas dead for the session -- same failure class as drawLink below.
-    if (this === app.canvas && this.links_render_mode === state.PCB) {
+    const isMain = this === app.canvas;
+    if (isMain) {
+      pulse.drewPulsed = false;
+      pulse.nowSec = performance.now() * 0.001;
+      syncSelectedIds(this);
+    }
+    if (isMain && this.links_render_mode === state.PCB) {
       try {
         beginFrame(this);
       } catch (err) {
@@ -102,12 +246,15 @@ function tryPatch() {
     const r = origDrawConnections.call(this, ctx);
     // Overlay rides core's connection pass: the ctx is already in graph coordinates and
     // links draw above nodes, so it pans/zooms for free and sits on top.
-    if (dbg.on && this === app.canvas && active()) {
+    if (dbg.on && isMain && active()) {
       try {
         drawDebug(this, ctx);
       } catch (err) {
         console.warn("pcb: debug overlay failed", err);
       }
+    }
+    if (isMain && pulse.drewPulsed) {
+      ensurePulseLoop();
     }
     return r;
   };
@@ -135,13 +282,28 @@ function tryPatch() {
   prProto.drawLinkPath = function (ctx, path, link, context, lineWidth, color) {
     if (!link.__route) return origDrawLinkPath.call(this, ctx, path, link, context, lineWidth, color);
     // save/restore: core reads back whatever it set on the ctx in places, and leaving
-    // strokeStyle/lineJoin modified leaks into whatever it draws next.
+    // strokeStyle/lineJoin/lineDash/globalAlpha/globalCompositeOperation modified leaks.
+    const w = Math.max(0.5, lineWidth * conf.widthScale);
+    const pulsed = linkShouldPulse(link);
     ctx.save();
+    // 选中节点时让无关连线柔和退后，使当前节点的输入/输出路径瞬间清晰聚焦
+    if (!pulsed && conf.pulse && conf.pulseOnlySelected && pulse.selectedIds.size > 0) {
+      const dim = Math.max(0.15, Math.min(1, Number(conf.pulseDimOthers) || 0.48));
+      ctx.globalAlpha = (typeof ctx.globalAlpha === "number" ? ctx.globalAlpha : 1) * dim;
+    }
     ctx.strokeStyle = color;
-    ctx.lineWidth = Math.max(0.5, lineWidth * conf.widthScale);
+    ctx.lineWidth = w;
     ctx.lineJoin = "round";
     emit(path, link.__route.pts);
     ctx.stroke(path);
+    if (pulsed) {
+      pulse.drewPulsed = true;
+      try {
+        drawPulse(ctx, path, link, w, color);
+      } catch (err) {
+        console.warn("pcb: drawPulse failed for link", link.id, err);
+      }
+    }
     ctx.restore();
   };
 
@@ -184,6 +346,12 @@ function tryPatch() {
     },
     true
   );
+
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && active() && conf.pulse) {
+      activeGraph()?.setDirtyCanvas(false, true);
+    }
+  });
 
   state.patched = true;
   return true;
@@ -259,5 +427,6 @@ window.__pcb = {
   PCB: () => state.PCB,
   conf,
   invalidate,
+  redraw: () => activeGraph()?.setDirtyCanvas(false, true),
   debug: dbg
 };

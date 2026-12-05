@@ -30,6 +30,7 @@
 
 import os
 import json
+import re
 import threading
 import time
 
@@ -169,6 +170,93 @@ def _ticket_identity(prompt, unique_id):
         return name, cid, None
 
 
+def director_submission(prompt):
+    """读取本次提交的归档意图，画布和时间轴选中状态都不参与。"""
+    for spec in (prompt if isinstance(prompt, dict) else {}).values():
+        if isinstance(spec, dict) and spec.get("class_type") in ("CSGlideCastCS", "CSGlideCastLegacyCS"):
+            try:
+                value = json.loads((spec.get("inputs") or {}).get("h3_data") or "{}")
+            except (ValueError, TypeError):
+                return {}
+            return value if isinstance(value, dict) else {}
+    return {}
+
+
+def facefix_batch_id(value):
+    return value if isinstance(value, str) and re.fullmatch(r"[0-9a-f-]{36}", value) else ""
+
+
+def facefix_archive_path(name, cid, take, batch):
+    from . import csglide_chain as chain
+
+    if not facefix_batch_id(batch):
+        raise ValueError("修脸批次编号无效")
+    base = chain.clip_cont(name, cid, take, "s1")
+    return base.removesuffix(".cont.safetensors") + ".facefix." + batch + ".safetensors"
+
+
+def archive_facefix(latent, prompt, unique_id, batch):
+    """与一采同版本独立保存修脸 AV 潜空间，写成功才登记给批次。"""
+    from . import csglide_chain as chain
+
+    name, cid, ticket = _ticket_identity(prompt, unique_id)
+    if not name or not cid or ticket is None:
+        raise RuntimeError("修脸潜空间归档失败：无法识别当前工程或分段")
+    data = director_submission(prompt)
+    with _RUN_LOCK:
+        meta = chain.load_clip(name, cid) or {}
+        take = data.get("resume_first_take") or _RUN_TAKES.get((name, cid, ticket.fingerprint))
+        if type(take) is not int or take < 1 or not os.path.isfile(chain.clip_cont(name, cid, take, "s1")):
+            raise RuntimeError("段 %s 的修脸潜空间无法绑定到已归档的一采版本" % cid)
+        path = facefix_archive_path(name, cid, take, batch)
+        _write_av_latent(latent, path)
+        records = dict(meta.get("take_params") or {})
+        record = dict(records.get(str(take)) or {})
+        batches = dict(record.get("facefix_batches") or {})
+        batches[batch] = {"at": time.time(), "settings": data.get("facefix_settings") or ""}
+        record["facefix_batches"] = batches
+        records[str(take)] = record
+        chain.update_clip(name, cid, {"take_params": records})
+    print("%s 修脸归档：%s / %s / take %d / 批次 %s" % (_TAG, name, cid, take, batch))
+
+
+def _first_stage_signature(graph, source, name, cid):
+    from .core.csglide_ticket import first_stage_signature
+    from .nodes.csglide_cast import first_stage_external_inputs
+
+    return first_stage_signature(graph, source, lambda cls, inputs:
+                                 first_stage_external_inputs(cls, inputs, name, cid))
+
+
+def check_first_stage_archive(graph, source):
+    """返回选中版本是否由当前一采输入生成，同时返回归档可核对的指纹。"""
+    from . import csglide_chain as chain
+    from .core.csglide_ticket import TicketError, resolve_clip_id
+
+    data = director_submission(graph)
+    identity = data.get("chain") or {}
+    if not isinstance(identity, dict) or not isinstance(graph, dict):
+        raise TicketError("一采核验缺少执行图或段身份")
+    name = str(identity.get("name") or "")
+    cid = resolve_clip_id(name, identity.get("clip"), identity.get("shot"), chain.film_summary) if name else ""
+    signature = _first_stage_signature(graph, source, name, cid)
+    result = {"digest": signature["digest"], "take": None, "changed": []}
+    meta = (chain.load_clip(name, cid) or {}) if name and cid else {}
+    take = int(meta.get("current_take") or 0)
+    if take < 1 or not os.path.isfile(chain.clip_cont(name, cid, take, "s1")):
+        return dict(result, reason="当前版本没有一采潜空间")
+    record = (meta.get("take_params") or {}).get(str(take)) or {}
+    saved = record.get("first_stage_signature") or {}
+    if saved.get("version") != signature["version"]:
+        return dict(result, reason="这一采档缺少可核验的上游指纹")
+    if saved.get("digest") != signature["digest"]:
+        old = saved.get("nodes") or {}
+        new = signature["nodes"]
+        diff = [nid for nid in dict.fromkeys([*new, *old]) if old.get(nid) != new.get(nid)]
+        return dict(result, reason="一采上游输入已变化", changed=diff)
+    return dict(result, take=take, facefix_batches=record.get("facefix_batches") or {})
+
+
 def mirror_to_central(latent, prompt=None, unique_id=None, stage=None):
     """把当前 latent 归到 Ticket 指定的段，按 (段, take, 阶段) 写一份 cont。
 
@@ -214,11 +302,36 @@ def mirror_to_central(latent, prompt=None, unique_id=None, stage=None):
             "%s 段 %s/%s 在档案里不存在：请先让导演台登记这一段，再跑采样。"
             % (_TAG, name, cid))
 
+    submission = director_submission(graph)
+    resume_take = submission.get("resume_first_take")
+    if not isinstance(resume_take, int) or isinstance(resume_take, bool) or resume_take < 1:
+        resume_take = None
+    if resume_take:
+        node = graph.get(str(unique_id)) or {}
+        source = (node.get("inputs") or {}).get("潜空间")
+        if isinstance(source, list) and len(source) == 2 and source[1] == 8:
+            upstream = graph.get(str(source[0])) or {}
+            if upstream.get("class_type") in CAST_TYPES:
+                return None  # 只为修脸解码已归档的一采，避免重复写一采版本。
+
     if stage not in ("s1", "s2", "s3"):
         stage = decode_stage(graph, unique_id)
 
+    signature = None
+    if stage == "s1":
+        source = ((graph.get(str(unique_id)) or {}).get("inputs") or {}).get("潜空间")
+        try:
+            signature = _first_stage_signature(graph, source, name, cid)
+            expected = submission.get("first_input_digest")
+            if expected and expected != signature["digest"]:
+                print("%s 一采输入在提交后已发生变化，当前归档需重跑一采才可自动复用。" % _TAG)
+                signature = None
+        except Exception as exc:
+            print("%s 无法记录一采上游指纹：%s" % (_TAG, exc))
+
     run_key = ticket.fingerprint if ticket is not None else "%s|%s" % (name, cid)
-    take, fresh = _take_for_run(name, cid, run_key, meta, stage)
+    take, fresh = (resume_take, False) if resume_take and stage in ("s2", "s3") else (
+        _take_for_run(name, cid, run_key, meta, stage))
     path = chain.clip_cont(name, cid, take, stage)
     tensors = _write_av_latent(latent, path)
 
@@ -233,6 +346,10 @@ def mirror_to_central(latent, prompt=None, unique_id=None, stage=None):
     stages = dict(rec.get("stages") or {})
     stages[stage] = path
     rec["stages"] = stages
+    if stage == "s1":
+        rec.pop("first_stage_signature", None)
+        if signature:
+            rec["first_stage_signature"] = signature
     fingerprints = list(rec.get("run_fingerprints") or [])
     previous_fingerprint = rec.get("run_fingerprint")
     if previous_fingerprint and previous_fingerprint not in fingerprints:
@@ -248,10 +365,10 @@ def mirror_to_central(latent, prompt=None, unique_id=None, stage=None):
     tp[str(take)] = rec
     # 不在 VAE 解码前提前清掉 pending：若解码 OOM 或视频编码中断，原「待重抽」
     # 标记必须保留，由收片成功（collect_run -> set_film）统一清零。
-    chain.update_clip(name, cid, {
-        "takes": takes, "current_take": take,
-        "has_latent": True, "take_params": tp,
-    })
+    patch = {"takes": takes, "has_latent": True, "take_params": tp}
+    if not resume_take:
+        patch["current_take"] = take
+    chain.update_clip(name, cid, patch)
     _set_last_saved(path)
 
     names = ", ".join("%s(%s)" % (k, tuple(v.shape)) for k, v in tensors.items())

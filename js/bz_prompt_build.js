@@ -944,6 +944,12 @@ class PromptBuilder {
        20261108）。这里只清三类参考槽，**别再整块删**。 */
     const h3Submit = { ...seg.state };
     delete h3Submit.prompt;
+    /* 第 1 段（idx === 0）物理上不存在上一段：若未手工指定外部续接文件，自动把
+       残留的承接帧数归零（例如删掉原首段后第 2 段升为首段、或全片仅剩 1 段时）。 */
+    if (seg.idx === 0 && h3Submit.cont && Number(h3Submit.cont.frames) > 0
+      && !h3Submit.cont.file && !h3Submit.cont.latent_file) {
+      h3Submit.cont = { ...h3Submit.cont, frames: 0 };
+    }
     h3Submit.slots = {
       ...(seg.state.slots || {}),
       images: [], videos: [], audios: []   // 参考素材仍只认 refs 接线

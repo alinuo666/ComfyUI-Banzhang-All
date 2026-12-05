@@ -11,6 +11,8 @@ import folder_paths
 from safetensors.torch import load_file
 from comfy.patcher_extension import WrappersMP
 
+from ..core.banzhang_lora_int8 import dequant_int8_lora
+
 _KEY = "banzhang_sigma_lora"
 _KEY_OUTER = "banzhang_sigma_lora_outer"
 _LORA_CACHE = {}
@@ -22,6 +24,8 @@ _FLOOR = 0.3
 def _pairs_from_file(path):
     """把 LoRA 拆成 {层名: (A, B, 固有缩放)}，两种常见命名都认。"""
     sd = load_file(path)
+    # int8 逐行量化 LoRA 先反量化回 fp16（普通 LoRA 原样返回）
+    sd = dequant_int8_lora(sd)
     out = {}
     for k, a in sd.items():
         if k.endswith(".lora_A.weight"):

@@ -18,7 +18,7 @@ import { bzStore, STORE_FILM_EVENT } from "./bz_store.js";
  * 顺序与原来在 buildUI 里的先后一致 —— 搬出去之后，谁先声明谁后声明没变。
  * ============================================================ */
 
-/* 采样数据独立于预览图更新，叠在取景器右下方。 */
+/* 采样数据独立于预览图更新，叠在取景器右上方。 */
 function buildLiveStats(ui, getHost) {
   const bar = el("div", "gcast-stats");
   const progress = el("span");
@@ -370,6 +370,56 @@ export function installMonitor(ui) {
        "把手永远不出现"—— 那不是能拖，是拖不了。 */
     canResize: () => true,
     onResize: (clip, frames) => ui.applyFrames(clip.id, (clip.index || 1) - 1, frames),
+    /* 外部视频导入 / 左右裁切后：实时同步上面段卡片的时长与模型对齐画布尺寸 */
+    onImportSynced: (clipId, frames, width, height) => {
+      const p = ui.proj && ui.proj();
+      if (!p || !Array.isArray(p.shots)) return;
+      let dirty = false;
+      const f = Math.round(Number(frames) || 0);
+      const w = Math.round(Number(width) || 0);
+      const h = Math.round(Number(height) || 0);
+      const curShot = p.shots[p.idx];
+      let target = p.shots.find((s) => s && s.clip === clipId);
+      if (!target && p.shots.length === 1 && p.shots[0]) {
+        target = p.shots[0];
+        if (clipId) target.clip = clipId;
+      }
+      if (f >= 5) {
+        if (target && target.state && target.state.length !== f) {
+          target.state.length = f;
+          if (target.clip && ui.persistClipState) ui.persistClipState(target.clip, target.state);
+          dirty = true;
+        }
+        if ((target && target === curShot) || (curShot && curShot.clip === clipId) || (!curShot?.clip && p.shots.length === 1)) {
+          if (ui.st && ui.st.length !== f) {
+            ui.st.length = f;
+            dirty = true;
+          }
+        }
+      }
+      if (w >= 64 && h >= 64) {
+        if (ui.st && (ui.st.width !== w || ui.st.height !== h)) {
+          ui.st.width = w;
+          ui.st.height = h;
+          ui.st.ratio = "custom";
+          dirty = true;
+        }
+        for (const sh of p.shots) {
+          if (!sh || !sh.state) continue;
+          if (sh.state.width !== w || sh.state.height !== h) {
+            sh.state.width = w;
+            sh.state.height = h;
+            sh.state.ratio = "custom";
+            if (sh.clip && ui.persistClipState) ui.persistClipState(sh.clip, sh.state);
+            dirty = true;
+          }
+        }
+      }
+      if (dirty) {
+        if (ui.commit) ui.commit();
+        if (ui.render) ui.render();
+      }
+    },
     /* 空态引导卡的「＋ 接第一段」CTA（M4）：走的是 ui.addShot(false)。
        20261106 轴头「＋ 接一段」撤掉后，这是 addShot 仅剩的入口，别顺手删。 */
     onAddFirstShot: () => ui.addShot(false),

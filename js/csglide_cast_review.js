@@ -1,4 +1,5 @@
 import { app } from "../../scripts/app.js";
+import { facefixBatchKey } from "./bz_group_orchestrator.js";
 import { api } from "../../scripts/api.js";
 import { el } from "./csglide_ui_kit.js";
 import { projectStore } from "./bz_project_store.js";
@@ -725,6 +726,21 @@ export function installReview(ui) {
       try { h3d = JSON.parse(de.inputs["h3_data"] || "{}"); } catch (e1) { h3d = null; }
       if (!h3d || typeof h3d !== "object") {
         throw new Error("导演台 h3_data 不是合法 JSON —— 先在面板上随便改一项再点推送");
+      }
+      const faceBatch = JSON.parse(localStorage.getItem(facefixBatchKey(chainName)) || "null");
+      if (faceBatch) {
+        if (!faceBatch.complete) {
+          const missing = faceBatch.clips.filter((id) => !faceBatch.done?.[id]);
+          throw new Error("修脸批次还未完成，缺少分段：" + missing.join("、") + "。请打开一采和修脸，重新点击运行全部分段以补跑。");
+        }
+        const stages = castNode.bzStageDetected?.stages || [];
+        const toggles = castNode.properties?.bzStageFlow?.toggles || {};
+        const active = stages.filter((stage) => toggles[stage.id] !== false);
+        if (active.length !== 1 || active[0].order !== 2) {
+          throw new Error("推送修脸批次前，请在拓扑关闭一采、修脸和其他阶段，只启用二采");
+        }
+        h3d.push_facefix_batch = { id: faceBatch.id, clips: faceBatch.clips, takes: faceBatch.done };
+        ui.lanesFlash("本次整片二采读取修脸批次 " + faceBatch.id.slice(0, 8) + "，共 " + faceBatch.clips.length + " 段");
       }
       h3d.push_film_latent = true;
       h3d.cont = { ...(h3d.cont || {}), frames: 0 };

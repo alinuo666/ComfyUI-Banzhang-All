@@ -18,6 +18,7 @@ import json
 
 from .._facefix import confirm as _facefix_confirm
 from .._facefix.pipeline import execute
+from ..banzhang_h3mc_archive import archive_facefix, director_submission, facefix_batch_id
 
 _facefix_confirm.ensure_route()
 
@@ -86,7 +87,7 @@ class BanZhang_FaceFixStudio:
                 "crop_long_edge": ("INT", {"default": -1, "min": -1, "max": 4096, "step": 16}),
                 "redraw_scope": (["merged", "per_face"], {"default": "per_face"}),
             },
-            "hidden": {"unique_id": "UNIQUE_ID"},
+            "hidden": {"unique_id": "UNIQUE_ID", "prompt": "PROMPT"},
         }
 
     RETURN_TYPES = ("IMAGE", "STRING", "STRING", "LATENT")
@@ -99,7 +100,7 @@ class BanZhang_FaceFixStudio:
             sam3_model, sam3_clip, sam3_prompt, sam3_threshold,
             裁剪模式, 包边比例, 放大百万像素, steps, denoise, feather,
             unique_id=None, av_latent=None,
-            crop_padding=None, crop_long_edge=None, redraw_scope="per_face"):
+            crop_padding=None, crop_long_edge=None, redraw_scope="per_face", prompt=None):
         try:
             project = json.loads(project_data) if str(project_data).strip() else {}
         except Exception:
@@ -111,6 +112,8 @@ class BanZhang_FaceFixStudio:
         if not isinstance(disabled_faces, list):
             disabled_faces = []
         confirm_before_sample = bool(project.get("confirm_before_sample", True))
+        submission = director_submission(prompt)
+        batch = facefix_batch_id(submission.get("facefix_batch"))
 
         fixed, info = execute(
             frames, model=model, positive=positive, vae=vae,
@@ -123,9 +126,14 @@ class BanZhang_FaceFixStudio:
             # （362 帧 ≈ 15.1 秒）。改这里不影响画质，只影响预览循环快慢。
             fps=24.0, crop_padding=crop_padding, crop_long_edge=crop_long_edge,
             redraw_scope=redraw_scope, disabled_faces=disabled_faces,
-            confirm_before_sample=confirm_before_sample, av_latent=av_latent)
+            confirm_before_sample=confirm_before_sample and not (batch and submission.get("facefix_auto_confirm")),
+            av_latent=av_latent)
         report = info.get("report", "")
         fixed_latent = info.get("av_latent")
+        if batch:
+            if fixed_latent is None:
+                raise RuntimeError("修脸没有输出 AV 潜空间，请检查修脸台的「原AV潜空间」连线")
+            archive_facefix(fixed_latent, prompt, unique_id, batch)
 
         # 若用户在暂停确认阶段修改了勾选状态，以确认后的结果为准
         if "disabled_faces" in info:

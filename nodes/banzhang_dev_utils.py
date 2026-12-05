@@ -240,10 +240,40 @@ def _extract_execution_context(args, kwargs):
 # 装饰 execute 函数 (添加执行时间统计)
 # ==============================================================================
 
+def _unwrap_hook(fn, wrapper_name):
+    """剥掉之前热重载残留的同名钩子层，返回最内层原始函数（防反复套娃刷屏）。"""
+    seen = set()
+    cur = fn
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        orig = getattr(cur, "_bz_dev_utils_orig", None)
+        if orig is not None:
+            cur = orig
+            continue
+        if getattr(cur, "__name__", "") == wrapper_name and getattr(cur, "__closure__", None):
+            next_fn = None
+            for cell in cur.__closure__:
+                try:
+                    val = cell.cell_contents
+                except ValueError:
+                    continue
+                if callable(val) and val is not cur and (
+                    getattr(val, "__name__", "") in (wrapper_name, "execute", "send_sync")
+                    or hasattr(val, "_bz_dev_utils_orig")
+                ):
+                    next_fn = val
+                    break
+            if next_fn is not None:
+                cur = next_fn
+                continue
+        break
+    return cur
+
+
 def _patch_execution_execute():
-    """包装 execution.execute 以添加时间统计"""
+    """包装 execution.execute 以添加时间统计（热重载幂等，始终只保留一层）。"""
     try:
-        origin_execute = execution.execute
+        origin_execute = _unwrap_hook(execution.execute, "_banzhang_dev_utils_execute_wrapper")
 
         async def _banzhang_dev_utils_execute_wrapper(*args, **kwargs):
             server_obj, unique_id, prompt_id, dynprompt = _extract_execution_context(args, kwargs)
@@ -270,6 +300,7 @@ def _patch_execution_execute():
 
             return result
 
+        _banzhang_dev_utils_execute_wrapper._bz_dev_utils_orig = origin_execute
         execution.execute = _banzhang_dev_utils_execute_wrapper
         logger.info("[班长开发工具] 已成功挂载 execution.execute 计时钩子")
     except Exception as e:
@@ -281,9 +312,9 @@ def _patch_execution_execute():
 # ==============================================================================
 
 def _patch_send_sync():
-    """包装 server.PromptServer.send_sync 以捕获执行事件"""
+    """包装 server.PromptServer.send_sync 以捕获执行事件（热重载幂等，始终只保留一层）。"""
     try:
-        origin_send_sync = server.PromptServer.send_sync
+        origin_send_sync = _unwrap_hook(server.PromptServer.send_sync, "_banzhang_dev_utils_send_sync_wrapper")
 
         def _banzhang_dev_utils_send_sync_wrapper(self, event, data, sid=None):
             try:
@@ -337,6 +368,7 @@ def _patch_send_sync():
             # 调用原始方法
             return origin_send_sync(self, event=event, data=data, sid=sid)
 
+        _banzhang_dev_utils_send_sync_wrapper._bz_dev_utils_orig = origin_send_sync
         server.PromptServer.send_sync = _banzhang_dev_utils_send_sync_wrapper
         logger.info("[班长开发工具] 已成功挂载 send_sync 事件钩子")
     except Exception as e:

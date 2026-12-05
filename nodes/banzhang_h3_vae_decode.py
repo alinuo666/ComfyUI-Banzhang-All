@@ -490,7 +490,7 @@ class BanZhangH3VAEDecodeFast:
             f"[H3 VAE 快速解码] 完成: {images.shape[0]} 帧, "
             f"{images.shape[2]}x{images.shape[1]} 像素"
         )
-        return (images, None)
+        return (images,)
 
 
 # ==========================================

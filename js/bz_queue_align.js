@@ -230,6 +230,65 @@ function snapshotsOf(workflow) {
     clip: String((h3.chain || {}).clip || "") };
 }
 
+async function probeFirstStage(output, snapshot, first, director, graph) {
+  const members = new Set(first.members.map(String));
+  const sources = new Map();
+  const incoming = new Map();
+  for (const edge of snapshot.edges) {
+    if (!incoming.has(edge.to)) incoming.set(edge.to, []);
+    incoming.get(edge.to).push(edge);
+    if (members.has(edge.from) && members.has(edge.to) && edge.type === "LATENT"
+      && snapshot.nodes[edge.to]?.class_type === "BanZhang_H3VAEDecodeFast" && edge.name === "潜空间") {
+      sources.set(edge.from + ":" + edge.slot, [edge.from, edge.slot]);
+    }
+  }
+  if (sources.size !== 1) throw new Error("无法唯一确认一采潜空间的来源");
+  const [source] = sources.values();
+  const graphNodes = new Map((graph._nodes || graph.nodes || []).map((node) => [String(node.id), node]));
+  const restoredModes = director.properties?.bzMuteOrig || {};
+  const subset = Object.create(null);
+  const check = [source[0], String(director.id)];
+  while (check.length) {
+    const id = check.pop();
+    if (subset[id]) continue;
+    let spec = output[id];
+    if (!spec) {
+      const node = graphNodes.get(id);
+      // 仅还原用于核验的提交数据，画布的运行模式和节点值始终保持原状。
+      if (!members.has(id) || !node || restoredModes[id] !== 0
+        || node.isVirtualNode || node.isSubgraphNode?.() || node.getInnerNodes) {
+        throw new Error("无法核验关闭或旁路的一采上游节点 #" + id);
+      }
+      const inputs = {};
+      for (const [index, widget] of (node.widgets || []).entries()) {
+        if (!widget.name || widget.options?.serialize === false) continue;
+        const value = widget.serializeValue ? await widget.serializeValue(node, index) : widget.value;
+        inputs[widget.name] = Array.isArray(value) ? { __value__: value } : value;
+      }
+      for (const edge of incoming.get(id) || []) inputs[edge.name] = [edge.from, edge.slot];
+      spec = { class_type: node.comfyClass || node.type, inputs };
+    }
+    subset[id] = spec;
+    for (const value of Object.values(spec.inputs || {})) {
+      if (Array.isArray(value) && value.length === 2 && typeof value[0] === "string" && Number.isInteger(value[1])) {
+        check.push(value[0]);
+      }
+    }
+  }
+  const response = await api.fetchApi("/cglide/chain/first_stage_check", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ output: subset, source }),
+  });
+  if (response.status === 404 || response.status === 405) {
+    throw new Error("后端还未加载一采指纹核验，请重启 ComfyUI");
+  }
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok || result.error || !result.digest) {
+    throw new Error(result.error || "一采输入校验未返回有效结果");
+  }
+  return result;
+}
+
 function install() {
   if (!api || typeof api.queuePrompt !== "function") return false;
   // 记在 API 上，模块重载或外层还有其他扩展的包装时也只装一次。
@@ -281,28 +340,87 @@ function install() {
        这里再 apply 一次会把整块 h3_data 换成 seg.state（bz_prompt_build.js:899）
        —— 补丁就没了。实测两次后端都报"整片潜空间口：开关关着"都是这一步盖的。
        整片子图的单次放行已在入口按提交对象处理，不再使用全局跳过开关。 */
-    /* 用户手点的局部执行优先（20261121）——
-       右键「对所选输出节点进行排队」/节点上的 ▶ 走到这里时，rest[0] 已带显式目标
-       名单。下面的阶段/组编排是给「导演台按钮」用的**自动范围推断**，它无权覆盖
-       用户的**明确意图**：一旦覆盖，挂在出片口下游的支线（人脸修复台等）就永远
-       进不了提交名单，表现是「怎么点都不跑」，而且不报错、终端一行日志都没有。
-       判定只看一件事：调用方有没有给显式名单。给了就整段放行——既不裁剪也不
-       改接线（改接线同样是服务于自动阶段范围的，手动排队时画布上怎么接就怎么跑）。
-       这条规则对所有支线节点一视同仁，不是为某个节点开的特例，所以不会再犯。 */
+    // 局部执行保留用户指定的输出目标；在可识别的导演台组中共用媒体改接。
     const explicit = rest[0]
       && (rest[0].partialExecutionTargets || rest[0].queueNodeIds) || null;
     const isExplicit = !!(explicit && (!Array.isArray(explicit) || explicit.length));
+    const director = hasCastIn(workflow) && castNodeOf();
+    const detection = director?.bzStageDetected;
+    const planGroup = detection?.mode === "group";
+    const planExplicit = planGroup && Array.isArray(explicit) && explicit.length > 0;
+    const graphSnapshot = planGroup ? captureExecutionGraph(app.graph, detection) : null;
+    const groupEnabled = planGroup ? enabledStages(director).map((stage) => stage.id) : [];
+    const groupDisabledPosts = planGroup ? disabledPostGroups(director).map((group) => group.id) : [];
     if (isExplicit) {
-      console.log("[班长·局部执行] 目标="
-        + (Array.isArray(explicit) ? explicit.join(",") : "?")
-        + "：用户显式指定，跳过阶段裁剪与改接线");
+      console.log("[班长·局部执行] 目标=" + (Array.isArray(explicit) ? explicit.join(",") : "?")
+        + (planExplicit ? "：保留显式目标，按拓扑改接媒体输入" : "：按画布直接提交"));
     }
-    const detection = !isExplicit && hasCastIn(workflow) && castNodeOf()?.bzStageDetected;
-    if (detection?.errors?.length) {
+    if ((!isExplicit || planExplicit) && detection?.errors?.length) {
       throw new Error("阶段拓扑有错误：" + detection.errors.join("；"));
     }
-    if (detection?.mode === "group" && !enabledStages(castNodeOf()).length) {
+    if (planGroup && !groupEnabled.length) {
       throw new Error("请至少启用一个阶段后再运行");
+    }
+    try {
+      /* 「全部渲染」的循环里已经 flush + applyToPrompt 过了，它提交的每一段
+         都会经过这里 —— 再做一遍纯属重复劳动，直接放行。 */
+      if (!batchPrompt && hasCastIn(workflow)) {
+        const node = castNodeOf();
+        const st = node && node.h3ui && node.h3ui.st;
+        if (st) {
+          const chain = st.chain || {};
+          /* clip 只用于前端内部定位段记忆（媒体架 segs / 文案台 segs）。
+             它不再写进 h3_data，后端按 chain.shot（分段 uid）认段，
+             所以这里不需要、也不该再做「这个 clip 在不在档案里」的校验。 */
+          const proj = node && node.properties && node.properties.gcast_project;
+          const shots = (proj && Array.isArray(proj.shots)) ? proj.shots : [];
+          const curShot = (proj && proj.idx >= 0 && proj.idx < shots.length) ? shots[proj.idx] : null;
+          const clip = (curShot && curShot.clip) ? String(curShot.clip) : String(chain.clip || "");
+          const projName = String((proj && proj.name) || chain.name || "");
+          /* 等三节点在途落库，保证提交那一刻前端缓存 = 后端 */
+          await projectStore.flushWrites(projName);
+          await flushSegWrites(projName, clip);
+          /* 窗口 1 修复（20261111）：编译前把驱动音频重切收口。「取消接续」的重切
+             是 600ms 防抖、不等它 —— 紧接着点运行会拿旧切片出片（声画错位）。flush
+             立即触发待发防抖、等在途完成，循环到空闲；它还会把末段缩短后的真实帧数
+             写回面板（syncShrinkFrames），所以必须排在编译**之前**，编译才能读到新
+             帧数。flush 永不抛（失败已在内部给过可见提示），不会拦下用户手点的运行。
+             「全部渲染」批跑绕过本包装，由 csglide_cast_run.js 在批跑开头收口一次。 */
+          try {
+            if (typeof node.h3ui.flushDriverReslice === "function") {
+              await node.h3ui.flushDriverReslice();
+            }
+          } catch (e) {
+            console.warn("[班长] 渲染前驱动音频收口失败，已按原样提交：", e);
+          }
+          let msg = "";
+          try {
+            /* 单段画布运行与批量运行同口径：编译前先 primeDesk 确保文案台落库/兜底就绪 */
+            if (typeof promptBuild.primeDesk === "function") {
+              await promptBuild.primeDesk(node, clip);
+            }
+            /* 编译：三个 *_data 整块换成本段数据（与「全部渲染」同一份函数） */
+            const built = promptBuild.apply(workflow, node, clip);
+            console.log("[编译] " + lineOf(built.receipt));
+            noteCompile(built.receipt, node.h3ui);
+            msg = "画布运行已编译到段 " + (clip || "(未登记)")
+              + "（" + built.receipt.patched.join("/") + "）";
+          } catch (e) {
+            /* 编译不出来（面板还没就绪 / 段数据缺失）时退回旧的提交对齐：
+               手点的运行不能被一个"编译错误"拦下，用户此刻要的是出画面。
+               两条路径写 h3_data 时都会清掉 chain.clip，口径一致。 */
+            console.warn("[班长] 画布运行编译失败，退回提交对齐：", e);
+            const touched = projectStore.applyToPrompt(workflow, node, clip);
+            if (touched.length) {
+              msg = "画布运行已退回对齐到段 " + (clip || "(未指定)")
+                + "（" + touched.join("/") + "）";
+            }
+          }
+          if (msg) console.log("[班长] " + msg);
+        }
+      }
+    } catch (e) {
+      console.warn("[班长] 提交前对齐失败，已按原样提交：", e);
     }
     /* 阶段编排（20261117 方案甲 P2c/P3）——
        刻意放在 isGloballyRendering 放行**之前**：单跑与「全部渲染」批跑的每一段
@@ -313,19 +431,19 @@ function install() {
        视频口超分 11=本段二采视频）。默认「全程」+ 单条三采子图返回 null = 不裁不改，
        与旧行为完全一致。编排失败绝不拦用户手点的运行，退回全程提交。 */
     try {
-      if (!isExplicit && hasCastIn(workflow)) {
+      if ((!isExplicit || planExplicit) && hasCastIn(workflow)) {
         const cnode = castNodeOf();
         const cui = cnode && cnode.h3ui;
         /* 组模式：导演台已从画布组解析出阶段 DAG，走不依赖类名的新编排 */
-        const groupDetected = cnode && cnode.bzStageDetected;
+        const groupDetected = detection;
         let unifiedPosts = false;
         if (groupDetected && groupDetected.mode === "group") {
           const stageOverride = Array.isArray(workflow.bz_stage_override) && workflow.bz_stage_override.length
             ? workflow.bz_stage_override.map(String)
             : null;
           if (stageOverride) delete workflow.bz_stage_override;
-          const enabled = stageOverride || enabledStages(cnode).map((s) => s.id);
-          const disabledPosts = disabledPostGroups(cnode).map((g) => g.id);
+          const enabled = stageOverride || groupEnabled;
+          const disabledPosts = groupDisabledPosts;
           /* 低显存分阶子单：同步覆写提交副本中导演台 h3_data.stage_flow，
              让后端 stage_bus 与提交前 preflight 只看到本次子单启用的阶段。 */
           if (stageOverride && workflow.output && workflow.output[String(cnode.id)]) {
@@ -350,9 +468,101 @@ function install() {
           }
           /* 快照必须在提交这一刻抓：识别之后选路器档位/端口名还可能变。
              画布图不被提交裁剪改动，静音节点仍在画布上，正好是静音前完整接线。 */
-          const snapshot = captureExecutionGraph(app.graph, groupDetected);
+          const snapshot = graphSnapshot;
+          const first = groupDetected.stages.find((stage) => stage.kind === "latent" && stage.order === 1);
+          const second = groupDetected.stages.find((stage) => stage.kind === "latent" && stage.order === 2);
+          const requested = planExplicit ? explicit.map(String) : null;
+          const firstMembers = new Set((first?.members || []).map(String));
+          const secondMembers = new Set((second?.members || []).map(String));
+          const reusesFirst = !batchPrompt && first && second && enabled.includes(second.id)
+            && (!requested || !requested.some((id) => firstMembers.has(id)) && requested.some((id) => secondMembers.has(id)));
+          let firstTake = null;
+          let reusedFaceMembers = [];
+          let reusedFaces = [];
+          const faceGroups = [...groupDetected.stages, ...(groupDetected.observers || [])]
+            .filter((group) => (enabled.includes(group.id) || !groupDetected.stages.includes(group) && !disabledPosts.includes(group.id))
+              && group.members.some((id) => snapshot.nodes[String(id)]?.class_type === "BanZhang_FaceFixStudio"
+                && snapshot.edges.some((edge) => edge.from === String(id) && edge.type === "LATENT")));
+          const faceGroup = faceGroups.length === 1 ? faceGroups[0] : null;
+          const cast = workflow.output[String(cnode.id)];
+          const data = JSON.parse(cast.inputs.h3_data || "{}");
+          delete data.resume_first_take;
+          delete data.resume_face_batch;
+          delete data.first_input_digest;
+          const faceSpecs = (faceGroup?.members || []).map(String)
+            .filter((id) => workflow.output[id]?.class_type === "BanZhang_FaceFixStudio");
+          if (faceSpecs.length === 1) {
+            const stack = [faceSpecs[0]];
+            const settings = new Map();
+            while (stack.length) {
+              const id = stack.pop();
+              const spec = workflow.output[id];
+              if (!spec || settings.has(id) || id === String(cnode.id)) continue;
+              const inputs = Object.entries(spec.inputs || {})
+                .filter(([name]) => id !== faceSpecs[0] || !["frames", "av_latent"].includes(name))
+                .sort(([a], [b]) => a.localeCompare(b));
+              settings.set(id, [spec.class_type, inputs]);
+              for (const [, value] of inputs) {
+                if (Array.isArray(value) && value.length === 2 && Number.isInteger(value[1])) stack.push(String(value[0]));
+              }
+            }
+            const encoded = new TextEncoder().encode(JSON.stringify([...settings.entries()].sort(([a], [b]) => a.localeCompare(b))));
+            const sha = await crypto.subtle.digest("SHA-256", encoded);
+            data.facefix_settings = Array.from(new Uint8Array(sha), (byte) => byte.toString(16).padStart(2, "0")).join("");
+          }
+          if (reusesFirst || first && enabled.includes(first.id)) {
+            const firstEnabled = enabled.includes(first.id);
+            let probe;
+            try {
+              probe = await probeFirstStage(workflow.output, snapshot, first, cnode, app.graph);
+              data.first_input_digest = probe.digest;
+            } catch (error) {
+              if (!firstEnabled && reusesFirst) throw new Error(error.message + "，请启用一采后重新运行");
+              console.warn("[班长·一采核验] 未取得可复用凭据，本次执行一采：" + error.message);
+            }
+            if (reusesFirst && probe?.take) {
+              firstTake = probe.take;
+              data.resume_first_take = firstTake;
+              const faceIds = (faceGroup?.members || []).map(String);
+              if (faceIds.length && !requested?.some((id) => faceIds.includes(id))) {
+                const batches = Object.entries(probe.facefix_batches || {})
+                  .filter(([, record]) => data.facefix_settings && record?.settings === data.facefix_settings);
+                const last = batches.sort((a, b) => b[1].at - a[1].at)[0]?.[0];
+                if (last && /^[a-f0-9-]{36}$/.test(last)) {
+                  data.resume_face_batch = last;
+                  reusedFaceMembers = faceIds;
+                  reusedFaces = faceIds.filter((id) => snapshot.nodes[id]?.class_type === "BanZhang_FaceFixStudio");
+                }
+              }
+            } else if (reusesFirst && probe) {
+              const changed = (probe.changed || []).slice(0, 5).map((id) => "#"
+                + id + " " + (snapshot.nodes[id]?.class_type || "已移除节点"));
+              const reason = probe.reason + (changed.length ? "（" + changed.join("、") + "）" : "");
+              if (!firstEnabled) throw new Error(reason + "，请启用一采后重新运行");
+              console.log("[班长·一采核验] " + reason + "，本次执行一采");
+            }
+          }
+          if (workflow.bz_facefix_batch) {
+            if (faceSpecs.length !== 1) throw new Error("整片修脸归档需要唯一启用的修脸台");
+            data.facefix_batch = workflow.bz_facefix_batch;
+            data.facefix_auto_confirm = true;
+            delete workflow.bz_facefix_batch;
+          } else if (faceSpecs.length === 1 && !reusedFaces.length && !batchPrompt && (firstTake || first && enabled.includes(first.id))) {
+            data.facefix_batch = crypto.randomUUID();
+          }
+          if (Array.isArray(data.stage_flow?.stages)) {
+            const reused = new Set([...(firstTake ? firstMembers : []), ...reusedFaceMembers]);
+            data.stage_flow.stages = data.stage_flow.stages.map((stage) => {
+              const group = graphSnapshot.stages.find((candidate) =>
+                stage.members?.some((id) => candidate.members.map(String).includes(String(id))));
+              if (!group) return stage;
+              const active = enabled.includes(group.id) && !stage.members.every((id) => reused.has(String(id)));
+              return { ...stage, enabled: active, archive: active && stage.archive };
+            });
+          }
+          cast.inputs.h3_data = JSON.stringify(data);
           const gscoped = applyGroupScope(workflow.output, groupDetected, enabled, cnode.id,
-            { snapshot, disabledPostIds: disabledPosts });
+            { snapshot, disabledPostIds: disabledPosts, targets: requested || undefined, firstTake, reusedFaces, reusedFaceMembers, segmentRoute: true });
           unifiedPosts = true;
           workflow.output = gscoped.output;
           if (gscoped.partialExecutionTargets) {
@@ -412,70 +622,7 @@ function install() {
       }
       console.warn("[班长] 阶段编排失败，已按全程提交：", e);
     }
-    try {
-      /* 「全部渲染」的循环里已经 flush + applyToPrompt 过了，它提交的每一段
-         都会经过这里 —— 再做一遍纯属重复劳动，直接放行。 */
-      if (batchPrompt) {
-        return tracked(number, workflow, ...rest);
-      }
-      if (hasCastIn(workflow)) {
-        const node = castNodeOf();
-        const st = node && node.h3ui && node.h3ui.st;
-        if (st) {
-          const chain = st.chain || {};
-          /* clip 只用于前端内部定位段记忆（媒体架 segs / 文案台 segs）。
-             它不再写进 h3_data，后端按 chain.shot（分段 uid）认段，
-             所以这里不需要、也不该再做「这个 clip 在不在档案里」的校验。 */
-          const proj = node && node.properties && node.properties.gcast_project;
-          const shots = (proj && Array.isArray(proj.shots)) ? proj.shots : [];
-          const curShot = (proj && proj.idx >= 0 && proj.idx < shots.length) ? shots[proj.idx] : null;
-          const clip = (curShot && curShot.clip) ? String(curShot.clip) : String(chain.clip || "");
-          const projName = String((proj && proj.name) || chain.name || "");
-          /* 等三节点在途落库，保证提交那一刻前端缓存 = 后端 */
-          await projectStore.flushWrites(projName);
-          await flushSegWrites(projName, clip);
-          /* 窗口 1 修复（20261111）：编译前把驱动音频重切收口。「取消接续」的重切
-             是 600ms 防抖、不等它 —— 紧接着点运行会拿旧切片出片（声画错位）。flush
-             立即触发待发防抖、等在途完成，循环到空闲；它还会把末段缩短后的真实帧数
-             写回面板（syncShrinkFrames），所以必须排在编译**之前**，编译才能读到新
-             帧数。flush 永不抛（失败已在内部给过可见提示），不会拦下用户手点的运行。
-             「全部渲染」批跑绕过本包装，由 csglide_cast_run.js 在批跑开头收口一次。 */
-          try {
-            if (typeof node.h3ui.flushDriverReslice === "function") {
-              await node.h3ui.flushDriverReslice();
-            }
-          } catch (e) {
-            console.warn("[班长] 渲染前驱动音频收口失败，已按原样提交：", e);
-          }
-          let msg = "";
-          try {
-            /* 单段画布运行与批量运行同口径：编译前先 primeDesk 确保文案台落库/兜底就绪 */
-            if (typeof promptBuild.primeDesk === "function") {
-              await promptBuild.primeDesk(node, clip);
-            }
-            /* 编译：三个 *_data 整块换成本段数据（与「全部渲染」同一份函数） */
-            const built = promptBuild.apply(workflow, node, clip);
-            console.log("[编译] " + lineOf(built.receipt));
-            noteCompile(built.receipt, node.h3ui);
-            msg = "画布运行已编译到段 " + (clip || "(未登记)")
-              + "（" + built.receipt.patched.join("/") + "）";
-          } catch (e) {
-            /* 编译不出来（面板还没就绪 / 段数据缺失）时退回旧的提交对齐：
-               手点的运行不能被一个"编译错误"拦下，用户此刻要的是出画面。
-               两条路径写 h3_data 时都会清掉 chain.clip，口径一致。 */
-            console.warn("[班长] 画布运行编译失败，退回提交对齐：", e);
-            const touched = projectStore.applyToPrompt(workflow, node, clip);
-            if (touched.length) {
-              msg = "画布运行已退回对齐到段 " + (clip || "(未指定)")
-                + "（" + touched.join("/") + "）";
-            }
-          }
-          if (msg) console.log("[班长] " + msg);
-        }
-      }
-    } catch (e) {
-      console.warn("[班长] 提交前对齐失败，已按原样提交：", e);
-    }
+    if (batchPrompt) return tracked(number, workflow, ...rest);
     /* 提交前门禁：编译之后再查（此时三个 *_data 已是本段数据）。
        刻意放在对齐 catch 之外 —— 否则会被「对齐失败不拦用户」的兜底吞掉。 */
     const problems = isExplicit ? [] : preflightOf(workflow);

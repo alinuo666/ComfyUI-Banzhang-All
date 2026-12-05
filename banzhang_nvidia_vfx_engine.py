@@ -41,14 +41,19 @@ except ImportError:  # 依赖没装：节点层会据此给出中文提示，而
 # 一次最多让显卡算 1600 万像素，超了就分批处理，防止爆显存
 MAX_BATCH_PIXELS = 1024 * 1024 * 16
 
+# 万能智能档位：按是否放大 + 采样帧噪点/清晰度自动匹配最佳底层档位
+AUTO_QUALITY = "智能自动(推荐)"
+
 # 超分档位：中文显示名 → SDK 内部名。
-# 档位分四组，选错等于白跑：
-#   常规放大      = 有压缩痕迹的片源（大部分视频/下载图）
+# 档位分五组，默认「智能自动(推荐)」可应对所有常见场景，其余保留供手动微调及旧工作流兼容：
+#   智能自动      = 自动判断放大/原尺寸 + 采样评估噪点与清晰度，选出最佳档位
+#   常规放大      = 有压缩痕迹的片源（大部分视频/下载图/AI 出片）
 #   降噪          = 只去噪点，不改尺寸
 #   去模糊        = 只锐化，不改尺寸
 #   高清片源      = 干净无损片源，不会多余地抹掉细节
 #   直播流        = 摄像头/直播画面
 QUALITY_LEVELS = {
+    AUTO_QUALITY: "AUTO",
     "常规放大·极速": "LOW",
     "常规放大·均衡": "MEDIUM",
     "常规放大·高质": "HIGH",
@@ -270,6 +275,122 @@ def _tick(progress, done: int, total: int) -> None:
         progress(done, total)
 
 
+def _sample_indices(total: int, max_samples: int = 5) -> list:
+    """从 [0, total) 均匀取最多 max_samples 个索引。"""
+    total = int(total)
+    if total <= 0:
+        return []
+    if total <= max_samples:
+        return list(range(total))
+    return sorted({int(round(i * (total - 1) / (max_samples - 1))) for i in range(max_samples)})
+
+
+def _frame_to_gray_255(frame) -> np.ndarray:
+    """将单帧 RGB（uint8 numpy 或 0~1 float Tensor）转为最长边 ≤ 640 的灰度 float32（0~255）。"""
+    if isinstance(frame, torch.Tensor):
+        t = frame[..., :3].detach().cpu().float().clamp(0.0, 1.0) * 255.0
+        arr = t.numpy()
+    else:
+        arr = np.asarray(frame)[..., :3].astype(np.float32, copy=False)
+        if arr.max() <= 1.05 and np.issubdtype(np.asarray(frame).dtype, np.floating):
+            arr = arr * 255.0
+    gray = 0.299 * arr[..., 0] + 0.587 * arr[..., 1] + 0.114 * arr[..., 2]
+    h, w = gray.shape
+    long_edge = max(h, w)
+    if long_edge > 640:
+        scale = 640.0 / long_edge
+        nh = max(16, int(round(h * scale)))
+        nw = max(16, int(round(w * scale)))
+        gt = torch.from_numpy(gray).unsqueeze(0).unsqueeze(0)
+        gray = F.interpolate(gt, size=(nh, nw), mode="area").squeeze(0).squeeze(0).numpy()
+    return np.ascontiguousarray(gray, dtype=np.float32)
+
+
+def _estimate_noise_and_sharpness(sample_frames) -> tuple:
+    """极速无参考画质评估：返回 (noise_sigma, edge_sharp_ratio)。
+
+    - noise_sigma：Immerkaer 3x3 拉普拉斯噪点估计（干净高清 < 1.3，普通/AI 1.3~3.5，明显噪点 >= 3.5）
+    - edge_sharp_ratio：边缘区域（Sobel 前 15%）的「二阶拉普拉斯 / 一阶梯度」比值，
+      对画面亮度与对比度不变：锐利高清 >= 0.50，轻微模糊/失焦 < 0.35。
+    """
+    noises = []
+    ratios = []
+    inv_factor = math.sqrt(math.pi * 0.5) / 6.0
+    for fr in sample_frames:
+        g = _frame_to_gray_255(fr)
+        if g.shape[0] < 8 or g.shape[1] < 8:
+            continue
+        # Immerkaer 3x3 噪点核 [[1,-2,1],[-2,4,-2],[1,-2,1]]
+        n_lap = (
+            g[:-2, :-2] - 2.0 * g[:-2, 1:-1] + g[:-2, 2:]
+            - 2.0 * g[1:-1, :-2] + 4.0 * g[1:-1, 1:-1] - 2.0 * g[1:-1, 2:]
+            + g[2:, :-2] - 2.0 * g[2:, 1:-1] + g[2:, 2:]
+        )
+        noises.append(float(np.abs(n_lap).mean()) * inv_factor)
+
+        # 标准 3x3 拉普拉斯 + Sobel 梯度，只在最强 15% 边缘区域求比值（不受纯色背景和对比度干扰）
+        lap = np.abs(
+            g[:-2, 1:-1] + g[2:, 1:-1] + g[1:-1, :-2] + g[1:-1, 2:] - 4.0 * g[1:-1, 1:-1]
+        )
+        gx = (
+            -g[:-2, :-2] + g[:-2, 2:]
+            - 2.0 * g[1:-1, :-2] + 2.0 * g[1:-1, 2:]
+            - g[2:, :-2] + g[2:, 2:]
+        ) * 0.25
+        gy = (
+            -g[:-2, :-2] - 2.0 * g[:-2, 1:-1] - g[:-2, 2:]
+            + g[2:, :-2] + 2.0 * g[2:, 1:-1] + g[2:, 2:]
+        ) * 0.25
+        mag = np.hypot(gx, gy)
+        flat_m = mag.ravel()
+        k = max(1, int(flat_m.size * 0.15))
+        thr = float(np.partition(flat_m, flat_m.size - k)[flat_m.size - k])
+        mask = mag >= max(thr, 1.0)
+        ratio = float(lap[mask].mean() / (mag[mask].mean() + 1e-3)) if mask.any() else 0.0
+        ratios.append(ratio)
+
+    if not noises:
+        return 2.0, 0.40
+    return float(np.median(noises)), float(np.median(ratios))
+
+
+def resolve_auto_quality(sample_frames, in_h: int, in_w: int,
+                         resize_type: str, scale: float,
+                         target_w: int, target_h: int) -> tuple:
+    """将「智能自动(推荐)」解析为画质最佳的具体档位，返回 (真实档位名, 诊断说明)。
+
+    画质优先原则：
+      - 放大时：干净清晰源优先走「高清片源·极致」保皮肤/发丝纹理不被抹平；
+        有压缩噪点或发糊的源走「常规放大·极致」一步去伪影+超分拉清。
+      - 原尺寸时：克制保细节，优先「降噪·轻度 / 去模糊·轻度」，仅重度噪点或
+        重度失焦才升中度，避免磨皮塑料感与过锐白边。
+    """
+    same_size = (
+        (resize_type == "按倍数放大" and abs(float(scale) - 1.0) <= 0.01)
+        or (resize_type != "按倍数放大"
+            and abs(int(target_w) - int(in_w)) <= 8
+            and abs(int(target_h) - int(in_h)) <= 8)
+    )
+    noise, sharp = _estimate_noise_and_sharpness(sample_frames)
+    reason = f"噪点{noise:.1f}/锐度{sharp:.2f}"
+
+    if not same_size:
+        if noise < 1.5 and sharp >= 0.45:
+            return "高清片源·极致", f"干净高清源保细节，{reason}"
+        return "常规放大·极致", f"通用/AI源去伪影超分，{reason}"
+
+    # 原尺寸修复：克制优先，保纹理不磨皮、不锐出白边
+    if noise >= 6.0:
+        return "降噪·中度", f"原尺寸重度噪点，{reason}"
+    if noise >= 1.8:
+        return "降噪·轻度", f"原尺寸轻中度噪点保细节，{reason}"
+    if sharp < 0.18:
+        return "去模糊·中度", f"原尺寸重度发糊，{reason}"
+    if sharp < 0.40:
+        return "去模糊·轻度", f"原尺寸轻中度发糊，{reason}"
+    return "高清片源·极致", f"原尺寸高保真精修，{reason}"
+
+
 def _plan_output_size(height, width, resize_type, scale, target_w, target_h, sdk_quality):
     """算出最终宽高：降噪/去模糊保持原尺寸（但仍对齐到 8），其余按设置缩放。"""
     if sdk_quality.startswith(("DENOISE_", "DEBLUR_")):
@@ -286,12 +407,22 @@ def _plan_output_size(height, width, resize_type, scale, target_w, target_h, sdk
 # ------------------------------------------------------------ 1. 超分 / 降噪
 
 def super_resolution(images, resize_type="按倍数放大", scale=2.0, width=1920, height=1080,
-                     quality="常规放大·极致", strength=1.0, encoding="8位", progress=None):
+                     quality=AUTO_QUALITY, strength=1.0, encoding="8位", progress=None):
     """放大 / 降噪 / 去模糊，返回和输入同批次的 IMAGE。"""
     require_sdk()
     images, alpha = _split_alpha(images)
     total, in_h, in_w, channels = images.shape
-    sdk_quality = QUALITY_LEVELS[quality]
+
+    auto_note = ""
+    real_quality = quality
+    if quality == AUTO_QUALITY or QUALITY_LEVELS.get(quality) == "AUTO":
+        samples = [images[i] for i in _sample_indices(total, 5)]
+        real_quality, reason = resolve_auto_quality(
+            samples, in_h, in_w, resize_type, scale, width, height
+        )
+        auto_note = f"{AUTO_QUALITY} → {real_quality}（{reason}）"
+
+    sdk_quality = QUALITY_LEVELS[real_quality]
     sdk_encoding = ENCODINGS[encoding]
 
     out_w, out_h = _plan_output_size(in_h, in_w, resize_type, scale, width, height, sdk_quality)
@@ -328,7 +459,8 @@ def super_resolution(images, resize_type="按倍数放大", scale=2.0, width=192
             alpha.movedim(-1, 1), size=(out_h, out_w), mode="bilinear",
             align_corners=False).movedim(1, -1)), dim=-1)
 
-    note = f"{in_w}x{in_h} → {out_w}x{out_h}，共 {total} 帧，档位：{quality}"
+    shown_quality = auto_note or real_quality
+    note = f"{in_w}x{in_h} → {out_w}x{out_h}，共 {total} 帧，档位：{shown_quality}"
     if sdk_quality.startswith(("DENOISE_", "DEBLUR_")):
         note += "（该档位保持原尺寸）"
     return output, note
@@ -336,8 +468,10 @@ def super_resolution(images, resize_type="按倍数放大", scale=2.0, width=192
 
 def plan_output_size(in_h, in_w, resize_type, scale, target_w, target_h, quality):
     """公开版输出尺寸规划：quality 传节点下拉的中文档位名，返回 (out_w, out_h)。"""
-    return _plan_output_size(in_h, in_w, resize_type, scale, target_w, target_h,
-                             QUALITY_LEVELS[quality])
+    sdk_q = QUALITY_LEVELS.get(quality, "ULTRA")
+    if sdk_q == "AUTO":
+        sdk_q = "ULTRA"
+    return _plan_output_size(in_h, in_w, resize_type, scale, target_w, target_h, sdk_q)
 
 
 def super_resolution_stream(frames_iter, total, in_w, in_h, sink,
@@ -351,6 +485,8 @@ def super_resolution_stream(frames_iter, total, in_w, in_h, sink,
     走「边解码边超分边编码」用。返回 (out_w, out_h, note)。
     """
     require_sdk()
+    if quality == AUTO_QUALITY or QUALITY_LEVELS.get(quality) == "AUTO":
+        quality = "常规放大·极致"
     sdk_quality = QUALITY_LEVELS[quality]
     sdk_encoding = ENCODINGS[encoding]
     out_w, out_h = _plan_output_size(in_h, in_w, resize_type, scale, width, height, sdk_quality)

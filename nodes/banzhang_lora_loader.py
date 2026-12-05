@@ -48,6 +48,8 @@ import comfy.utils
 import comfy.model_management
 import folder_paths
 
+from ..core.banzhang_lora_int8 import dequant_int8_lora
+
 
 # ------------------------------------------------------------------------------
 # 工具函数
@@ -321,6 +323,8 @@ class BanZhang_LoRA_VramSafe:
                 lora = self._lora_cache.get(lora_path)
                 if lora is None:
                     lora = comfy.utils.load_torch_file(lora_path, safe_load=True)
+                    # int8 逐行量化 LoRA 先反量化回 fp16，再走原生补丁路径
+                    lora = dequant_int8_lora(lora)
                     self._lora_cache[lora_path] = lora
             except Exception as e:
                 raise RuntimeError(

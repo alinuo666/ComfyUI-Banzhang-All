@@ -31,14 +31,17 @@ from ..core.banzhang_dlss5_fg_media import (
     video_from_file,
 )
 from ..banzhang_nvidia_vfx_engine import (
+    AUTO_QUALITY,
     ENCODINGS,
     FRAME_MODES,
     HDR_COLORSPACES,
     NvidiaVFXError,
     QUALITY_LEVELS,
+    _sample_indices,
     ensure_sdk,
     frame_generation,
     plan_output_size,
+    resolve_auto_quality,
     super_resolution,
     super_resolution_stream,
     true_hdr,
@@ -119,16 +122,13 @@ class BanZhang_RTX_SuperResolution:
                                               "想缩小也行（比如 3840 → 1920）。"}),
                 "输出高度": ("INT", {"default": 1080, "min": 64, "max": 8192, "step": 8,
                                    "tooltip": "仅「指定输出尺寸」时有效，同上。"}),
-                "处理档位": (list(QUALITY_LEVELS), {"default": "常规放大·极致",
-                         "tooltip": "选哪个决定了它干什么，选错等于白跑：\n"
-                                    "· 常规放大：有压缩痕迹的普通片源（网上下载的视频、AI 出图），"
-                                    "越往下越清晰越慢。\n"
-                                    "· 降噪：只去噪点和压缩块，不改尺寸；档位越高去得越狠，"
-                                    "但细节也会跟着变糊。\n"
-                                    "· 去模糊：只锐化，拯救对焦不实/糊掉的画面，不改尺寸。\n"
-                                    "· 高清片源：给干净的无损/高码率素材放大，不会多余地抹细节。\n"
-                                    "· 直播流：摄像头、直播、视频会议画面专用。\n"
-                                    "· 纯插值放大：不用 AI 的双三次插值，最快，只是纯粹拉大。"}),
+                "处理档位": (list(QUALITY_LEVELS), {"default": AUTO_QUALITY,
+                         "tooltip": "★ 推荐直接用默认「智能自动(推荐)」，应对所有场景无需纠结：\n"
+                                    "  · 放大时：自动采样分析画面噪点与清晰度，干净高清源走「高清片源·极致」保细节，"
+                                    "普通/AI 片源走「常规放大·极致」放大+去压缩伪影。\n"
+                                    "  · 不放大时（倍数=1 或目标尺寸≈原尺寸）：自动按噪点/模糊度切「降噪」或「去模糊」。\n"
+                                    "以下手动档位保留供精细控制与旧工作流兼容：\n"
+                                    "· 常规放大 / 高清片源 / 降噪(原尺寸) / 去模糊(原尺寸) / 直播流 / 纯插值放大。"}),
                 "强度": ("FLOAT", {"default": 1.0, "min": 0.0, "max": 1.0, "step": 0.01,
                                  "tooltip": "效果强弱。1.0 拉满；觉得处理过头（太锐/太糊）"
                                             "就往下调到 0.5 左右试试。\n"
@@ -232,9 +232,9 @@ class BanZhang_RTX_SuperResolution:
         source_video_for_copy = (source_path or video) if keep_audio else None
         chunked = build_source(source_path, log=_vfx_log) if source_path else None
 
-        def run_stream(frames_iter, total, src_w, src_h, fps, audio):
+        def run_stream(frames_iter, total, src_w, src_h, fps, audio, active_quality):
             out_w, out_h = plan_output_size(src_h, src_w, resize_type, scale,
-                                            width, height, quality)
+                                            width, height, active_quality)
             # 超分不增不减帧：源多少帧，输出就该正好多少帧
             encoder = StreamEncoder(out_w, out_h, fps, audio, source_video_for_copy, total)
             # 顺手留一张超分后的首帧，只占一帧内存
@@ -249,7 +249,7 @@ class BanZhang_RTX_SuperResolution:
                 out_w, out_h, _ = super_resolution_stream(
                     frames_iter, total, src_w, src_h, sink,
                     resize_type=resize_type, scale=scale, width=width, height=height,
-                    quality=quality, strength=strength, encoding=encoding,
+                    quality=active_quality, strength=strength, encoding=encoding,
                     progress=progress)
                 encoder.close()
             except BaseException:
@@ -257,20 +257,53 @@ class BanZhang_RTX_SuperResolution:
                 raise
             return encoder, out_w, out_h, (captured[0] if captured else None)
 
+        auto_desc = ""
+        active_quality = quality
+
         if chunked is not None:
             # 首选：ffmpeg 管道分块解码，内存里永远只有几帧
             reader, source = chunked
             src_fps = as_fps(reader.fps if reader.fps > 0 else 24)
             total_in, src_h, src_w = int(reader.count), int(reader.height), int(reader.width)
-            _vfx_log(f"流式解码 {total_in} 帧 {src_w}x{src_h} @{float(src_fps):g}fps")
+            prefetched = []
+            if quality == AUTO_QUALITY or QUALITY_LEVELS.get(quality) == "AUTO":
+                samples = []
+                # 优先用独立 VideoCapture 均匀抽 5 帧（不干扰顺序流 source，且避开片头黑屏）
+                if source_path:
+                    try:
+                        import cv2
+                        cap = cv2.VideoCapture(source_path)
+                        if cap.isOpened():
+                            for idx in _sample_indices(total_in, 5):
+                                cap.set(cv2.CAP_PROP_POS_FRAMES, idx)
+                                ok, bgr = cap.read()
+                                if ok and bgr is not None:
+                                    samples.append(bgr[:, :, ::-1])
+                            cap.release()
+                    except Exception:
+                        samples = []
+                # 兜底：顺序预读开头最多 5 帧缓存起来，后面生成器先吐缓存再接续顺序读
+                if not samples and total_in > 0:
+                    for i in range(min(5, total_in)):
+                        rgba, _ = source(i)
+                        rgb = rgba[..., :3].copy()
+                        prefetched.append(rgb)
+                    samples = prefetched
+                active_quality, reason = resolve_auto_quality(
+                    samples, src_h, src_w, resize_type, scale, width, height
+                )
+                auto_desc = f"，档位：{AUTO_QUALITY} → {active_quality}（{reason}）"
+            _vfx_log(f"流式解码 {total_in} 帧 {src_w}x{src_h} @{float(src_fps):g}fps{auto_desc}")
 
             def frames():
-                for i in range(total_in):
+                for rgb in prefetched:
+                    yield rgb
+                for i in range(len(prefetched), total_in):
                     rgba, _ = source(i)
                     yield rgba[..., :3]
 
             encoder, out_w, out_h, first = run_stream(frames(), total_in, src_w, src_h,
-                                                      src_fps, None)
+                                                      src_fps, None, active_quality)
             mode = "边解码边超分边编码"
         else:
             # 兜底：拿不到文件路径（内存里现拼的 VIDEO），整段解码进内存再流式编码
@@ -285,6 +318,12 @@ class BanZhang_RTX_SuperResolution:
             total_in, src_h, src_w = (int(tensor.shape[0]), int(tensor.shape[1]),
                                       int(tensor.shape[2]))
             audio = components.audio if keep_audio else None
+            if quality == AUTO_QUALITY or QUALITY_LEVELS.get(quality) == "AUTO":
+                samples = [tensor[i] for i in _sample_indices(total_in, 5)]
+                active_quality, reason = resolve_auto_quality(
+                    samples, src_h, src_w, resize_type, scale, width, height
+                )
+                auto_desc = f"，档位：{AUTO_QUALITY} → {active_quality}（{reason}）"
 
             def frames():
                 for i in range(total_in):
@@ -292,14 +331,14 @@ class BanZhang_RTX_SuperResolution:
                     yield f.to(torch.uint8).numpy()[..., :3]
 
             encoder, out_w, out_h, first = run_stream(frames(), total_in, src_w, src_h,
-                                                      src_fps, audio)
+                                                      src_fps, audio, active_quality)
             mode = "流式超分编码"
 
         gc.collect()
         out = video_from_file(encoder.path)
         audio_note = "音轨从源视频直拷" if encoder.source else "无音轨"
         note = (f"{src_w}x{src_h} → {out_w}x{out_h}，{total_in} 帧 @{float(src_fps):g}fps，"
-                f"{mode}，{audio_note}")
+                f"{mode}，{audio_note}{auto_desc}")
         image_out = None
         if first is not None:
             image_out = torch.from_numpy(first).to(torch.float32).div_(255.0).unsqueeze(0)

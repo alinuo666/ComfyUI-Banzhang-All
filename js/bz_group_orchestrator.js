@@ -14,7 +14,7 @@ export function captureExecutionGraph(graph, detected, definitions = new Map()) 
     const cls = n.comfyClass || n.type, def = definitions.get(cls) || n.constructor?.nodeData;
     const params = { ...(n.widgets_values_named || {}) };
     for (const w of n.widgets || []) params[w.name] = w.value;
-    if (cls === "BanZhang_RouteSwitch" && Array.isArray(n.widgets_values)) {
+    if ((cls === "BanZhang_RouteSwitch" || cls === "BanZhang_RouteSplit") && Array.isArray(n.widgets_values)) {
       params.count ??= n.widgets_values[0]; params.selected ??= n.widgets_values[1];
     }
     /* 这里的 def 是前端 nodeData，它的 required 里混着前端自己注入的控件输入
@@ -41,6 +41,8 @@ export function captureExecutionGraph(graph, detected, definitions = new Map()) 
   return copy({ nodes, edges, stages:detected?.stages || [], observers:detected?.observers || [] });
 }
 
+export const facefixBatchKey = (name) => "banzhang.h3.facefixBatch:" + name;
+
 export function planExecution(output, snapshot, options) {
   const g = copy(output || {}), nodes = snapshot.nodes, castId = String(options.castId);
   const enabled = new Set(options.enabledStageIds || []), disabledPosts = new Set(options.disabledPostIds || []);
@@ -61,8 +63,29 @@ export function planExecution(output, snapshot, options) {
     if (!outgoing.has(edge.from)) outgoing.set(edge.from, []);
     incoming.get(edge.to).push(edge); outgoing.get(edge.from).push(edge);
   }
+  const first = snapshot.stages.find((stage) => stage.kind === "latent" && stage.order === 1);
+  const firstMembers = new Set((first?.members || []).map(String));
+  const archivedFirst = options.firstTake && first
+    ? new Set(snapshot.edges.filter((edge) =>
+      firstMembers.has(edge.from) && firstMembers.has(edge.to) && edge.type === "LATENT"
+      && nodes[edge.to]?.class_type === "BanZhang_H3VAEDecodeFast" && edge.name === "潜空间")
+      .map((edge) => edge.from + ":" + edge.slot))
+    : new Set();
+  if (options.firstTake && !archivedFirst.size) {
+    throw new Error("无法确认一采潜空间的归档接线，请检查一采组内的 H3 VAE 快速解码");
+  }
+  const reusedFaces = new Set(options.reusedFaces || []);
+  const archivedFirstEdge = (edge) => archivedFirst.has(edge.from + ":" + edge.slot)
+    || (reusedFaces.has(edge.from) && edge.type === "LATENT");
   const route = (id) => {
     if (nodes[id]?.class_type !== "BanZhang_RouteSwitch") return null;
+    const incomingRoutes = (incoming.get(id) || []).filter((edge) => /^input_\d+$/.test(edge.name));
+    if (options.segmentRoute && (outgoing.get(id) || []).some((edge) => owner.get(edge.to)?.order === 2)) {
+      const isWhole = (edge) => edge.from === castId
+        && /^(whole_film_latent|整片潜空间)$/.test(nodes[castId]?.outputs[edge.slot]?.name || "");
+      const segmentRoutes = incomingRoutes.filter((edge) => !isWhole(edge));
+      if (segmentRoutes.length === 1 && incomingRoutes.some(isWhole)) return segmentRoutes[0].name;
+    }
     const params = { ...nodes[id].params, ...(g[id]?.inputs || {}) };
     const count = Math.max(2, Math.min(8, Number(params.count) || 3));
     return "input_" + Math.max(1, Math.min(8, count, Number(params.selected) || 1));
@@ -129,28 +152,26 @@ export function planExecution(output, snapshot, options) {
       : (numbered.length ? -1 : latents.findIndex((s) => s.id === group?.id));
   }
 
-  /* 潜空间用一/二采明确档口；视频总线兼容口必须先核对其真实档位。
-     文件存在性和项目/片段/版本由导演台现有的读档契约校验。 */
+  /* 潜空间用一/二采明确档口（8/9），三采及以上潜空间走通用总线口（11）；
+     视频二采用明确档口（10），其余任意阶段（一采、三采、四采…）走通用下游视频总线口（12），
+     由后端 core/csglide_stage_bus 按冻结的 stage_flow 拓扑精确决定读哪一档（s1/s2/s3/s4...）。 */
   function archive(group, wanted, targetId) {
     const index = archiveIndex(group);
-    let port = wanted === "LATENT" ? [8, 9][index] : wanted === "VIDEO" && index === 1 ? 10 : null;
-    if (wanted === "VIDEO" && index === 0) {
-      const targetGroup = owner.get(targetId);
-      if (!targetGroup) {
-        /* 组外中转（选路器等）无法按目标位置定位档位，走下游总线口；
-           读哪一档由后端按提交时冻结的 stage_flow 裁决（core/csglide_stage_bus），
-           缺档宽容：返回 None＋中文日志，不炸前面的采。 */
+    let port = null;
+    if (wanted === "LATENT") {
+      port = index === 0 ? 8 : index === 1 ? 9 : index >= 2 ? 11 : null;
+    } else if (wanted === "VIDEO") {
+      if (index === 1) {
+        port = 10;
+      } else if (group?.kind === "video" || index === 0 || index >= 2) {
         port = 12;
-      } else {
-        const before = snapshot.stages.slice(0, snapshot.stages.findIndex((s) => s.id === targetGroup.id)).filter((s) => s.kind === "latent");
-        const active = before.filter((s) => enabled.has(s.id));
-        if ((active.length ? active : before).at(-1)?.id === group.id) port = 12;
       }
     }
     if (port == null || !g[castId]) throw new Error("节点 #" + targetId + " 所需上游的档位与自动管道不一致，无法唯一确定存档，请启用上游或明确接线");
     archives.push({ group:group.id, type:wanted, port }); return [castId, port];
   }
   function resolve(id, slot, wanted, targetId, visiting = new Set(), liveOnly = false) {
+    if (wanted === "LATENT" && archivedFirst.has(id + ":" + slot)) return [[castId, 8]];
     const key = id + ":" + slot + ":" + wanted;
     if (visiting.has(key)) throw new Error("旁路后节点连线存在环：#" + id);
     if (!off.has(id)) {
@@ -162,8 +183,26 @@ export function planExecution(output, snapshot, options) {
       return liveOutputs(id, slot, wanted);
     }
     const group = owner.get(id), pending = [id], seen = new Set(), found = new Map(), next = new Set([...visiting, key]);
-    // 找过整条活链后，二采的成片有固定档口，直接读本段二采。
-    if (!liveOnly && wanted === "VIDEO" && archiveIndex(group) === 1) return [archive(group, wanted, targetId)];
+    // 修脸的 AV 输出只透传原 AV 输入；像素输入是同一视频的另一条依赖。
+    if (wanted === "LATENT" && nodes[id]?.class_type === "BanZhang_FaceFixStudio") {
+      const media = edgesInto(id).find((edge) => edge.name === "av_latent" && edge.type === "LATENT");
+      if (media) return resolve(media.from, media.slot, wanted, targetId, next, liveOnly);
+    }
+    // 任何被关闭的「正式阶段组」（二采、三采、四采…）产出 VIDEO 时，
+    // 绝不允许 liveOnly=true 穿透它去偷更上游（如一采/二采）的活视频 ——
+    // 必须停在该阶段边界并回落到导演台读档口（二采→port 10，三采/四采等→port 12 通用视频总线）。
+    const isStageGroup = snapshot.stages.some((s) => s.id === group?.id);
+    if (wanted === "VIDEO" && isStageGroup && (group?.kind === "video" || archiveIndex(group) >= 1)) {
+      return liveOnly ? [] : [archive(group, wanted, targetId)];
+    }
+    // 任何被关闭的「正式潜空间阶段组」（一采、二采、三采…）产出 LATENT 时，
+    // 绝不允许穿透它去偷更上游的活潜空间（尤其是组外选路器或导演台 3 号空潜空间口，
+    // 否则下游会吃到全零空潜空间、解码出花屏并覆写错误档位）——
+    // 必须停在该阶段边界并回落到导演台读档口（一采→port 8，二采→port 9，三采+→port 11）。
+    // 无序号的辅助 latent 组（如修脸，archiveIndex === -1）仍按原逻辑透传。
+    if (wanted === "LATENT" && isStageGroup && group?.kind === "latent" && archiveIndex(group) >= 0) {
+      return liveOnly ? [] : [archive(group, wanted, targetId)];
+    }
     while (pending.length) {
       const current = pending.pop();
       if (seen.has(current)) continue;
@@ -186,8 +225,24 @@ export function planExecution(output, snapshot, options) {
   /* 原生 bypass 已改好的线保持不动。选路器未选通路不进入依赖图，
      防止后端提前求值无关支线；已选通路缺线必须在入队前报出。 */
   function rewire(id, spec, selected) {
-    if (selected) for (const name of Object.keys(spec.inputs)) if (/^input_\d+$/.test(name) && name !== selected) delete spec.inputs[name];
+    if (selected) {
+      spec.inputs.selected = Number(selected.slice(6));
+      for (const name of Object.keys(spec.inputs)) {
+        if (/^input_\d+$/.test(name) && name !== selected) delete spec.inputs[name];
+      }
+    }
     for (const e of edgesInto(id)) {
+      // 放大参数的顺序等待只约束本次在跑的一采，读档任务不依赖它。
+      if (nodes[id]?.class_type === "BanZhang_MMH3_UpscaleParams" && e.name === "🔗 顺序等待"
+        && (off.has(e.from) || archivedFirst.size && firstMembers.has(e.from))) {
+        delete spec.inputs[e.name];
+        continue;
+      }
+      if (archivedFirstEdge(e)) {
+        spec.inputs[e.name] = [castId, 8];
+        rewired.push({ node:id, input:e.name, to:[castId, 8], live:false, port:8 });
+        continue;
+      }
       if (!off.has(e.from)) continue;
       const current = spec.inputs[e.name];
       if (current != null && (!isLink(current) || String(current[0]) !== e.from || current[1] !== e.slot)) continue;
@@ -201,6 +256,12 @@ export function planExecution(output, snapshot, options) {
     }
   }
   const targets = (options.targets || Object.keys(g).filter((id) => nodes[id]?.isOutput === true)).map(String).filter((id) => g[id]);
+  const reusedTargets = new Set([...firstMembers, ...reusedFaces]);
+  if (!options.targets && archivedFirst.size) {
+    for (let i = targets.length - 1; i >= 0; i--) {
+      if (reusedTargets.has(targets[i]) || options.reusedFaceMembers?.includes(targets[i])) targets.splice(i, 1);
+    }
+  }
   if (!targets.length) throw new Error("当前启用范围没有可运行的输出节点，请检查出片节点及其输出声明");
   const retained = new Set(), active = new Set(), path = [];
   function validate(id) {
@@ -228,6 +289,26 @@ export function planExecution(output, snapshot, options) {
   for (const id of targets) validate(id);
   if (g[castId]) validate(castId);  // 保留段身份与编译入口，不把导演台变成执行目标。
   for (const id of Object.keys(g)) if (!retained.has(id)) delete g[id];
+  // 互斥分路器（BanZhang_RouteSplit）自动对齐：拓扑图关闭三采、开启超分（或反之）时，
+  // 仅保留了一条有效下游支线，自动将提交副本的 selected 切到该支线槽位，避免另一路返回 ExecutionBlocker。
+  for (const id of Object.keys(g)) {
+    if (nodes[id]?.class_type !== "BanZhang_RouteSplit") continue;
+    const activeSlots = new Set();
+    for (const [dstId, dstSpec] of Object.entries(g)) {
+      if (dstId === id) continue;
+      for (const val of Object.values(dstSpec?.inputs || {})) {
+        if (isLink(val) && String(val[0]) === id) activeSlots.add(val[1]);
+      }
+    }
+    if (activeSlots.size === 1) {
+      const wantSelected = [...activeSlots][0] + 1;
+      const curSelected = Number(g[id].inputs?.selected ?? nodes[id]?.params?.selected ?? 1);
+      if (wantSelected !== curSelected) {
+        g[id].inputs.selected = wantSelected;
+        rewired.push({ node: id, input: "selected", to: [id, wantSelected - 1], live: true });
+      }
+    }
+  }
   return { output:g, partialExecutionTargets:[...new Set(targets)], rewired, archives, unified:true };
 }
 

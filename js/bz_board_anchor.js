@@ -48,17 +48,37 @@ function dragStart(e, el, ent, atEl, ctx) {
   e.stopPropagation();
   const x0 = e.clientX, a0 = ent.at;
   const grabDx = e.clientX - el.getBoundingClientRect().left;
+  /* 拖动开始时一次性缓存轨道几何与画布缩放比例，pointermove 全程零回流 + rAF 合并 + 帧号去重。 */
+  const snap = ctx.dragSnap ? ctx.dragSnap() : null;
+  let lastAt = ent.at;
+  let dragRaf = 0, lastEv = null;
   el.__bzMoved = false;
   el.setPointerCapture(e.pointerId);
-  const move = (ev) => {
+  const applyMove = (ev) => {
     /* 死区按像素、不按帧：原先是「帧位移非零」就算拖动，长片 fit 态每帧不到 1px，
        鼠标抖一下这次点击就被判成拖动，把「点图大预览」吞掉。 */
     if (Math.abs(ev.clientX - x0) > 3) el.__bzMoved = true;
-    ent.at = ctx.clampAt(ctx.frameAtClientX(ev.clientX - grabDx));
-    el.style.left = ctx.visLeft(ent.at) + "px";
+    const nextAt = ctx.clampAt(ctx.frameAtClientX(ev.clientX - grabDx, snap));
+    if (nextAt === lastAt) return;
+    lastAt = nextAt;
+    ent.at = nextAt;
+    el.style.left = ctx.visLeft(ent.at, snap ? snap.maxLeft : undefined) + "px";
     atEl.textContent = ctx.fmt(ent.at);
   };
+  const move = (ev) => {
+    lastEv = ev;
+    if (dragRaf) return;
+    dragRaf = requestAnimationFrame(() => {
+      dragRaf = 0;
+      const evNow = lastEv; lastEv = null;
+      if (evNow) applyMove(evNow);
+    });
+  };
   const up = (ev) => {
+    if (dragRaf) { cancelAnimationFrame(dragRaf); dragRaf = 0; }
+    const finEv = (ev && typeof ev.clientX === "number") ? ev : lastEv;
+    lastEv = null;
+    if (finEv) applyMove(finEv);
     try { el.releasePointerCapture(ev.pointerId); } catch (_) {}
     el.removeEventListener("pointermove", move);
     el.removeEventListener("pointerup", up);

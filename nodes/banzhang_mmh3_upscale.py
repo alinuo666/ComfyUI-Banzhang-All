@@ -119,17 +119,10 @@ from ..core.csglide_assets import hd_upgraded as _hd_upgraded
 # 未知名字由 resolve 回退 —— 见 banzhang_schedulers 里 20261101 的说明。
 from ..core import banzhang_schedulers as _bz_sched
 
-# 内置 LoRA 的融合逻辑直接复用「多 LoRA 管理器」的 model-only 原生 patch 路径
-# （model.clone() + add_patches），机制、显存占用与独立加载器完全一致，不重写。
-from .banzhang_lora_loader import _apply_lora_to_model
-
 # 自定义参数类型（legacy 直接使用类型名字符串）
 H3_UPSCALE_PARAM = "H3_UPSCALE_PARAM"
 H3_SPATIAL_PARAM = "H3_SPATIAL_PARAM"
 H3_TEMPORAL_PARAM = "H3_TEMPORAL_PARAM"
-
-# 内置 LoRA 下拉的「关闭」项：选中（或强度为 0）即不往二采模型打任何补丁
-BUILTIN_LORA_OFF = "🚫 关闭"
 
 VAE_DOWNSAMPLE = 16
 ALIGN = 2
@@ -1211,6 +1204,44 @@ def _make_core_window_1d(size, c_lo, c_hi, feather, dtype, device):
         t = torch.linspace(0.0, 1.0, b - a, dtype=dtype, device=device)
         w[a:b] = 0.5 - 0.5 * torch.cos((1.0 - t) * math.pi)
     return w
+
+
+def _estimate_full_attention_bytes(H, W, T):
+    """估算单次整幅前向的 Transformer 注意力激活显存（与 _fit_n_tiles_to_free_vram 同口径）。"""
+    long_cells = max(1, max(int(H), int(W)) // ALIGN)
+    short_cells = max(1, min(int(H), int(W)) // ALIGN)
+    return int(long_cells * short_cells * max(1, int(T)) * _ATT_BYTES_PER_TOKEN * _ATT_ACT_FACTOR)
+
+
+def _auto_temporal_windows_for_vram(T, H, W, device):
+    """未连「时间分块参数」时的全自动防 CPU 换页兜底：显存够返回 None（整条跑），
+    不够则按显存预算反推最少时间段数，吸附到 5+17k 合法档位。"""
+    if device is None or getattr(device, "type", "") != "cuda" or T <= 1:
+        return None
+    try:
+        comfy.model_management.soft_empty_cache()
+        free_bytes, _ = torch.cuda.mem_get_info(device)
+    except Exception:
+        return None
+    budget = free_bytes - 1024 * 1024 * 1024  # 留 1GB 余量防触发动态换页
+    if budget <= 0:
+        return None
+    act_full = _estimate_full_attention_bytes(H, W, T)
+    if act_full <= budget:
+        return None
+    need_segs = max(2, int(math.ceil(act_full / float(budget))))
+    total_frames = _frame_offsets(T)[-1]
+    target_frames = max(22.0, total_frames / float(need_segs))
+    legal = [5 + 17 * k for k in range((total_frames - 5) // 17 + 1)]
+    chunk_f = int(min(legal, key=lambda n2: abs(n2 - target_frames))) if legal else int(target_frames)
+    chunk_f = max(22, chunk_f)
+    overlap_f = 22 if chunk_f > 22 else 5
+    windows, _ov = _h3_temporal_windows(T, chunk_f, overlap_f)
+    if len(windows) <= 1:
+        return None
+    print(f"[H3自动防换页] 整幅激活估算 {_fmt_mem(act_full)} > 可用预算 {_fmt_mem(budget)}，"
+          f"自动启用时间分块（{len(windows)} 段，块长 {chunk_f} 帧），避免触发 CPU 换页")
+    return windows
 
 
 def _fit_n_tiles_to_free_vram(n_tiles, H, W, T, device, model_patcher=None, overlap=0):
@@ -2537,6 +2568,7 @@ def _sample_temporal_windows(video, audio, cond, model, seed, sampler, sigmas,
     print(f"[H3时间] 视频 latent {tuple(video.shape)} / 音频 latent {tuple(audio.shape)}")
     v_parts, a_parts = [], []
     prev_out = None
+    prev_a_out = None
     prev_end = None
     for wi, (s, e) in enumerate(windows):
         # 每段之间检查一次取消：长片切成十几段时，不检查的话点完取消还得干等好几段
@@ -2557,12 +2589,14 @@ def _sample_temporal_windows(video, audio, cond, model, seed, sampler, sigmas,
         a1 = min(audio_total, int(round(offsets[e] * audio_total / total_frames)))
         if a1 <= a0:
             a1 = min(audio_total, a0 + 1)
-        a_in = audio[..., a0:a1].contiguous()
-        # 音频锁定段取与视频同一处时间边界，拼接后音轨才严格等长、不错位
+        a_in = audio[..., a0:a1].clone()
+        # 音频锁定段取与视频同一处时间边界，并从上一段重绘音频尾部接力，拼接后无跳变
         a_lock = 0
         if lock:
             a_lock = max(0, min(a1 - a0,
                                 int(round(offsets[s + lock] * audio_total / total_frames)) - a0))
+            if a_lock > 0 and prev_a_out is not None and prev_a_out.shape[-1] >= a_lock:
+                a_in[..., :a_lock] = prev_a_out[..., -a_lock:].to(a_in.device, a_in.dtype)
         t_mask = _temporal_lock_masks(v_in, a_in, lock, a_lock, v_in.device)
         local_cond = _slice_cond_time(cond, offsets[s], offsets[e], total_frames)
         chunk_v, chunk_a = _sample_spatial_tiled(
@@ -2574,6 +2608,7 @@ def _sample_temporal_windows(video, audio, cond, model, seed, sampler, sigmas,
         v_parts.append(chunk_v[:, :, lock:].detach().to("cpu"))
         a_parts.append(chunk_a[..., a_lock:].detach().to("cpu"))
         prev_out, prev_end = chunk_v, e
+        prev_a_out = chunk_a
         del v_in, chunk_v, chunk_a
         print(f"[H3时间] 第 {wi + 1}/{len(windows)} 段完成"
               f"（锁定 {lock} 步 / 核心 {e - s - lock} 步 / 音频锁 {a_lock} 格）")
@@ -2769,6 +2804,55 @@ def _run_seam_bridge_window(out_v, audio, prev_s2_tail, lock_steps, cond, model,
 # ============================================================
 # 主节点（内置放大 + 分块重采样）
 # ============================================================
+def _detect_audio_driver(latent_dict, prompt):
+    """智能判断当前潜空间是否带有外部音频驱动/锁噪。
+
+    返回 (has_driver: bool, reason: str)：
+      1) 潜空间 noise_mask 音频流存在锁噪（min < 0.5）→ 保护原音；
+      2) 导演台对应工程在状态库 bzsa.tracks 中挂有未静音外部音轨 → 保护原音；
+      3) 其余情况视为纯 AI 生成音画，允许二采联合精修音频。
+    """
+    try:
+        nm = latent_dict.get("noise_mask") if isinstance(latent_dict, dict) else None
+        if nm is not None and getattr(nm, "is_nested", False):
+            parts = nm.unbind()
+            if len(parts) >= 2 and parts[1] is not None and parts[1].numel() > 0:
+                if float(parts[1].min().item()) < 0.5:
+                    return True, "潜空间音频流已锁噪"
+    except Exception:
+        pass
+
+    try:
+        if isinstance(prompt, dict):
+            import json as _json
+            for spec in prompt.values():
+                if not isinstance(spec, dict):
+                    continue
+                if spec.get("class_type") not in ("CSGlideCastCS", "CSGlideCastLegacyCS"):
+                    continue
+                raw = (spec.get("inputs") or {}).get("h3_data")
+                if not isinstance(raw, str) or not raw.strip():
+                    continue
+                data = _json.loads(raw)
+                proj_name = str(((data.get("chain") or {}).get("name")) or "").strip()
+                if not proj_name:
+                    continue
+                from .. import csglide_store as _st
+                d = _st.chain_dir(proj_name)
+                if _st.ensure_db(d) == "db":
+                    conn = _st._connect(d, create=False)
+                    if conn is not None:
+                        tracks = _st._meta_get(conn, "bzsa.tracks", []) or []
+                        active = [t for t in tracks
+                                  if isinstance(t, dict) and t.get("文件") and not t.get("静音")]
+                        if active:
+                            return True, "时间轴挂载了 %d 条外部驱动音轨" % len(active)
+                break
+    except Exception:
+        pass
+    return False, "纯 AI 生成音画"
+
+
 class BanZhang_MMH3_Upscale:
     """终极放大主节点：内置放大（可选）+ 可选的时间分块 / 空间分块重采样。
     视频始终采用重采样结果；音频恒透传一采原始音频（2026-11-08 起移除
@@ -2781,16 +2865,6 @@ class BanZhang_MMH3_Upscale:
                 "模型": ("MODEL", {"tooltip": "用于重采样每个分块/瓦片的扩散模型。"}),
                 "条件": ("CONDITIONING", {"tooltip": "用于生成该潜变量的 conditioning。"}),
                 "潜空间": ("LATENT", {"tooltip": "待增强的 MiniMax H3 AV 潜变量。"}),
-                # ── 内置 LoRA（二采修复专用）──────────────────────────────
-                # 仅在本节点的二采重采样（含预显影）时生效：不影响一采，也不
-                # 作用于潜空间放大网络（那是独立网络）。选「🚫 关闭」或强度 0
-                # 即不使用；与外部「多 LoRA 管理器」为叠加关系（节点内再打一次补丁）。
-                "lora_file": (
-                    [BUILTIN_LORA_OFF] + folder_paths.get_filename_list("loras"),
-                    {"tooltip": "二采修复专用 LoRA：仅在本节点重采样时生效，不影响一采"
-                                "与潜空间放大；选「🚫 关闭」则不使用。可与外部多 LoRA 管理器叠加。"}),
-                "lora_strength": ("FLOAT", {"default": 1.0, "min": -10.0, "max": 10.0, "step": 0.05,
-                                           "tooltip": "内置 LoRA 强度：0 等同关闭，负数为反向。"}),
                 "随机种子": ("INT", {"default": 0, "min": 0, "max": 18446744073709551615,
                                     "control_after_generate": True,
                                     "tooltip": "内置噪声的种子。"}),
@@ -2813,14 +2887,6 @@ class BanZhang_MMH3_Upscale:
                                                               "（先切时间、每段内再切空间）。\n"
                                                               "段与段之间靠「上一段的真实输出锁进下一段开头」接力，"
                                                               "那段只读不重画，所以内容不会漂移、接缝不会重影。"}),
-                "跨段接力": (CROSS_SEG_RELAY_MODES, {
-                    "default": "自动（推荐）",
-                    "tooltip": "逐段一采→二采→三采时的跨段无缝接续机制（仅在导演台续接段生效，首段/断链/整片推送自动跳过）：\n"
-                               "· 自动（推荐）：3D放大垫头消边 + 锁上段二采尾部软过渡；高去噪(≥0.45)自动追加头部微窗桥接\n"
-                               "· 仅锁头（快）：3D放大垫头 + 上段二采锁头软过渡，不跑桥接小窗\n"
-                               "· 锁头+桥接（高去噪）：强制追加头部 39 帧交界桥接小窗，高去噪也 0 台阶\n"
-                               "· 关闭：按旧行为独立重采样",
-                }),
             },
             "hidden": {"prompt": "PROMPT", "unique_id": "UNIQUE_ID"},
         }
@@ -2830,20 +2896,8 @@ class BanZhang_MMH3_Upscale:
     FUNCTION = "enhance"
     CATEGORY = "👨‍🏫班长/MiniMax H3"
 
-    @classmethod
-    def VALIDATE_INPUTS(cls, lora_file=None):
-        # 仅接管内置 LoRA 文件存在性校验，其余控件保持 ComfyUI 框架原生范围/下拉校验。
-        if lora_file:
-            name = str(lora_file).strip().replace("\\", "/")
-            if name != BUILTIN_LORA_OFF and folder_paths.get_full_path("loras", name) is None:
-                return (f"内置 LoRA 文件未找到：{name}\n"
-                        "请确认已放入 models/loras 目录，子目录层级、文件名（含大小写）一致；"
-                        "或在顶部下拉选「🚫 关闭」。")
-        return True
-
     def enhance(self, 潜空间, 条件, 模型, sigmas=None, 随机种子=0, 采样器="euler",
                 调度器="simple", 步数=1, 去噪强度=0.2,
-                lora_file=BUILTIN_LORA_OFF, lora_strength=1.0,
                 放大参数=None, 空间分块参数=None, 时间分块参数=None,
                 跨段接力="自动（推荐）", prompt=None, unique_id=None):
         samples = 潜空间["samples"]
@@ -2853,7 +2907,7 @@ class BanZhang_MMH3_Upscale:
         if video.shape[0] != 1:
             raise ValueError("仅支持 Batch 1")
 
-        # 提前直通判断：条件未升级且确定不放大时，在读 LoRA / 读跨段档案前直接返回，零额外开销。
+        # 提前直通判断：条件未升级且确定不放大时，在读跨段档案前直接返回，零额外开销。
         _will_not_upscale = (
             放大参数 is None
             or (放大参数.get("mode_code", "scale") == "scale"
@@ -2861,37 +2915,8 @@ class BanZhang_MMH3_Upscale:
         )
         if not _hd_upgraded(潜空间) and _will_not_upscale:
             print("[H3终极放大] 条件未升级（与一采逐字相同）且画布尺寸未变 —— "
-                  "提前跳过 LoRA 与重采样，潜空间原样输出")
+                  "提前跳过重采样，潜空间原样输出")
             return (潜空间,)
-
-        # ── 内置 LoRA 注入（必须在一切采样 / load_models_gpu 之前）──────────
-        # 这里打一次补丁后，后续分块 clone（见下方 n_tiles>1 分支）都会自动携带补丁；
-        # LoRA 只读盘一次，全部空间/时间分块共享同一个 patched model。
-        lora_name = str(lora_file or "").strip().replace("\\", "/")
-        try:
-            lora_strength_f = float(lora_strength)
-        except (TypeError, ValueError):
-            lora_strength_f = 1.0
-        if lora_name and lora_name != BUILTIN_LORA_OFF and lora_strength_f != 0.0:
-            lora_path = folder_paths.get_full_path("loras", lora_name)
-            if lora_path is None:
-                raise FileNotFoundError(
-                    f"[H3终极放大] 内置 LoRA 文件未找到：{lora_name}\n"
-                    "请确认文件在 models/loras 目录，且子目录层级、文件名（含大小写）"
-                    "与选择时一致；或在顶部下拉选「🚫 关闭」。")
-            lora_sd = comfy.utils.load_torch_file(lora_path, safe_load=True)
-            模型, matched = _apply_lora_to_model(模型, lora_sd, lora_strength_f)
-            # 补丁已注入 ModelPatcher，立即释放原始 LoRA state_dict（几百 MB~数 GB 内存）
-            del lora_sd
-            if matched == 0:
-                raise RuntimeError(
-                    f"[H3终极放大] 内置 LoRA 无效：{lora_name}\n"
-                    "该 LoRA 与当前模型不匹配（如别的模型架构的 LoRA），"
-                    "没有任何权重被应用，请换成对应模型的 LoRA。")
-            print(f"[H3终极放大] 内置 LoRA 已启用：{lora_name}"
-                  f"（强度 {lora_strength_f:.2f}，+{matched} 处补丁，仅作用于二采）")
-        else:
-            print("[H3终极放大] 内置 LoRA：关闭（不使用）")
 
         noise = Noise_RandomNoise(int(随机种子))
         sampler = comfy.samplers.sampler_object(采样器)
@@ -2903,15 +2928,26 @@ class BanZhang_MMH3_Upscale:
         if getattr(prev_video_mask, "is_nested", False):
             prev_video_mask = prev_video_mask.unbind()[0]
 
-        # 0. 跨段二采接力解析（方案1 + 方案2）
+        # 0. 跨段二采接力解析（方案1 + 方案2，始终保持默认自动开启，不在节点界面暴露）
+        跨段接力 = "自动（推荐）"
         relay_info = _resolve_cross_seg_relay(prompt, unique_id, 跨段接力)
         relay_lock_steps = 0
         relay_feather_steps = 0
         relay_s2_tail = None
 
         # 1. 内置放大（方案1A：续接段从上一段 s1 取末尾垫头进 3D 放大，消除时间卷积边界效应）
-        # 若后续开启时间分块，直接把放大结果留在 CPU，避免整条 4 倍面积视频潜空间重返 GPU。
-        keep_video_cpu = 时间分块参数 is not None
+        # 仅在显存极度紧张时才把放大结果暂放 CPU；显存充裕时全程留 GPU，消除无意义 CPU 往返。
+        keep_video_cpu = False
+        if 时间分块参数 is not None:
+            _tdev = comfy.model_management.get_torch_device()
+            if getattr(_tdev, "type", "") == "cuda":
+                try:
+                    _free_v, _ = torch.cuda.mem_get_info(_tdev)
+                    _scale_est = float(放大参数.get("scale", 1.0)) if 放大参数 is not None else 1.0
+                    _est_lat_bytes = int(video.numel() * video.element_size() * (_scale_est ** 2))
+                    keep_video_cpu = (_free_v < _est_lat_bytes * 4 + 2 * 1024 ** 3)
+                except Exception:
+                    keep_video_cpu = False
         h0, w0 = video.shape[3], video.shape[4]
         if 放大参数 is not None:
             pad_t = 0
@@ -3016,6 +3052,10 @@ class BanZhang_MMH3_Upscale:
             if len(temporal_windows) <= 1:
                 print("[H3时间] 全片短于一个时间块 —— 不切时间块，整条一次性采样")
                 temporal_windows = None
+        elif float(去噪强度) < 0.99:
+            # 未连时间分块参数时，自动检测整幅激活是否超显存，超限则优先切时间块（无画面接缝）
+            temporal_windows = _auto_temporal_windows_for_vram(
+                T, H, W, comfy.model_management.get_torch_device())
         chunk_t = (temporal_windows[0][1] - temporal_windows[0][0]) if temporal_windows else T
         if temporal_windows:
             print(f"[H3时间] {len(temporal_windows)} 个时间块 × 每块 {chunk_t} latent 步"
@@ -3045,6 +3085,21 @@ class BanZhang_MMH3_Upscale:
                 n_tiles = _fit_n_tiles_to_free_vram(
                     n_tiles, H, W, chunk_t, comfy.model_management.get_torch_device(),
                     model_patcher=模型, overlap=tile_overlap)
+        else:
+            # 未连空间分块参数时，若单段整幅激活仍超空闲显存，自动兜底切最少空间块防 CPU 换页。
+            _tdev = comfy.model_management.get_torch_device()
+            if getattr(_tdev, "type", "") == "cuda" and max(H, W) > 24:
+                try:
+                    comfy.model_management.soft_empty_cache()
+                    _free_sp, _ = torch.cuda.mem_get_info(_tdev)
+                    _act_sp = _estimate_full_attention_bytes(H, W, chunk_t)
+                    if _act_sp > max(0, _free_sp - 512 * 1024 * 1024):
+                        n_tiles = _fit_n_tiles_to_free_vram(
+                            2, H, W, chunk_t, _tdev, model_patcher=模型, overlap=tile_overlap)
+                        print(f"[H3自动防换页] 单段激活估算 {_fmt_mem(_act_sp)} 仍超空闲显存 "
+                              f"{_fmt_mem(_free_sp)}，自动叠加空间分块 {n_tiles} 块以防 CPU 换页")
+                except Exception:
+                    pass
 
         # 「一个人说话变成好几个人」的分身，根因就在这里：每一块拿到的是**完整提示词**，
         # 而它自己只是画面的一个小条带。「一个人在说话」这个语义对每块都成立，于是每块
@@ -3067,11 +3122,25 @@ class BanZhang_MMH3_Upscale:
         noise_v = noise.generate_noise({"samples": torch.empty(video.shape, dtype=video.dtype, device="cpu")})
         noise_a = noise.generate_noise({"samples": torch.empty(audio.shape, dtype=audio.dtype, device="cpu")})
 
-        # 分块开启（n_tiles>1）时先 clone 并挂全局坐标注入 wrapper，避免预加载原模型后
-        # 又因 clone 触发 detach 再重装一次。
-        if n_tiles > 1:
+        # 分块开启（n_tiles>1）或模型挂有 SelfLift 补丁时先 clone：
+        # 1) 避免预加载原模型后又因 clone 触发 detach 再重装一次；
+        # 2) SelfLift 多级/单级渐进只适用于一采完整轨迹，放大重绘与时空分块同步采样
+        #    会与 SelfLift 的 sampler_function 校验冲突，在 clone 副本上剥离，不影响一采。
+        _selflift_keys = ("banzhang_selflift_progressive", "banzhang_selflift_multistage")
+        _wt_sample = None
+        _has_selflift = False
+        if hasattr(模型, "get_wrappers"):
+            from comfy.patcher_extension import WrappersMP as _WrappersMP
+            _wt_sample = _WrappersMP.SAMPLER_SAMPLE
+            _has_selflift = any(模型.get_wrappers(_wt_sample, _k) for _k in _selflift_keys)
+        if n_tiles > 1 or _has_selflift:
             模型 = 模型.clone()
-            _install_tile_pos(模型)
+            if _has_selflift and _wt_sample is not None:
+                for _k in _selflift_keys:
+                    模型.remove_wrappers_with_key(_wt_sample, _k)
+                print("[H3终极放大] 检测到模型挂有 SelfLift 补丁，已在放大重绘阶段自动绕过（不影响一采）")
+            if n_tiles > 1:
+                _install_tile_pos(模型)
 
         # ── 主模型加载策略：尊重 ComfyUI 动态显存与真实显存预算 ─────────────
         # 不再无条件 force_full_load=True（否则小显存/非 DynamicVRAM 下会绕过预算把
@@ -3151,13 +3220,22 @@ class BanZhang_MMH3_Upscale:
                 except Exception as exc:
                     print(f"[H3跨段接力] ⚠ 微窗桥接跳过（保留锁头结果）：{exc}")
 
-        # 音频恒透传（2026-11-08 定案）：本节点重采样会联合算出一条重绘音频，
-        # 但时间轴音频在导演台已被写进 AV latent 声音流、用 noise_mask=0 锁死作驱动，
-        # 任何 lerp / 替换都会稀释它，造成音色漂移、口型失配、节奏改变。
-        # 因此无论整幅 / 空间分块 / 时间分块 / 两者同开，整条丢弃 out_a，
-        # 输出永远回一采的原始 audio，等价于旧「音频重绘强度=0」。
-        out_a = audio
-        print("[H3混] 音频恒透传（重绘结果已丢弃，驱动音频原样保留）")
+        # 智能音频策略：
+        #   · 检测到外部音频驱动或音频锁噪 → 恒透传一采原音（保护原音色、口型与节奏）；
+        #   · 纯 AI 生成音画 → 自动采纳二采联合精修音频（未开空间分块时 100% 采纳；
+        #     开了空间分块时 50% 保真融合，兼顾清晰度与防多瓦片均值发闷）。
+        has_drv, drv_reason = _detect_audio_driver(潜空间, prompt)
+        if has_drv or out_a is None or tuple(out_a.shape) != tuple(audio.shape):
+            out_a = audio
+            why = drv_reason if has_drv else "重绘音频不可用"
+            print(f"[H3混] 音频自动透传原音（{why}，避免音色漂移与口型失配）")
+        elif n_tiles > 1:
+            out_a = (
+                audio.float().to(out_a.device) * 0.5 + out_a.float() * 0.5
+            ).to(dtype=audio.dtype)
+            print("[H3混] 音频智能精修：纯生成音画 + 空间分块 → 50% 保真融合二采音频")
+        else:
+            print("[H3混] 音频智能精修：纯生成音画 → 自动采纳二采联合重绘音频")
         # 输出设备统一：遵循 ComfyUI intermediate_device（默认 CPU）惯例，
         # 避免把放大 4 倍后的整条长视频潜空间硬搬回 GPU 常驻；同时保证 out_v / out_a 同设备。
         out_dev = comfy.model_management.intermediate_device()

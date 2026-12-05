@@ -61,8 +61,9 @@ function paintAutoPorts(host, mode) {
 /* mute 联动：off = 整组成员静音（ComfyUI 原生 mode=2，画布灰显且不进提交），
    on = 恢复被我们静音前的原 mode。原 mode 双写进 properties.bzMuteOrig，
    刷新后 render 再收敛一遍即状态同步。只动阶段组成员，导演台/组外节点不碰；
-   用户手动静音的节点（无 orig 记录）开组时不擅自解除。 */
-function syncMute(host, detected) {
+   被动重绘时不擅自动用户手动禁用的节点；用户主动点击拓扑开关将某阶段切为开
+   （forceEnableId === s.id）时，强制把组内所有手动静音(2)/旁路(4)成员拉回激活态(0)。 */
+function syncMute(host, detected, forceEnableId = null) {
   const { graph } = host.bzStageIO;
   const state = readState(host);
   if (!host.properties) host.properties = {};
@@ -82,6 +83,7 @@ function syncMute(host, detected) {
   }
   controlled.forEach((s) => {
     const on = isEnabled(state, s.id);
+    const forceRevive = on && forceEnableId != null && s.id === forceEnableId;
     s.members.forEach((id) => {
       const n = byId[id];
       if (!n) return;
@@ -91,6 +93,13 @@ function syncMute(host, detected) {
           n.mode = 2;
           changed = true;
         }
+      } else if (forceRevive) {
+        // 用户亲手点开阶段开关：接管组内所有被 Ctrl+M(2) / Ctrl+B(4) 禁用的节点并清空脏 orig。
+        if (n.mode === 2 || n.mode === 4) {
+          n.mode = 0;
+          changed = true;
+        }
+        if (orig[id] != null) delete orig[id];
       } else if (orig[id] != null) {
         n.mode = orig[id];
         delete orig[id];
@@ -101,12 +110,36 @@ function syncMute(host, detected) {
   if (changed) graph.canvas?.setDirtyCanvas?.(true, true);
 }
 
-/* 阶段 → 档案档位：latent 按它是第几个 latent 阶段认 sN，档案只有三档，
-   三采以上并入 s3；video 阶段的产物登记在 s3 成片。与后端读档口同一套 s1/s2/s3。 */
+/* 阶段 → 档案档位（泛化支持任意 N 采 s1/s2/s3/s4...）：
+   - latent 阶段按自身顺序编号 s1..sK；
+   - video 阶段：直接接在 latent 后的并列视频阶段（如三采与超分）共用 s(K+1)（标准三采 s3）；
+     串联在另一个 video 阶段后面的视频阶段（如三采 → 四采）自动顺延 s(上游+1)（四采 s4、五采 s5）。 */
 export function stageArchiveSlot(stage, stages) {
-  if (stage.kind === "video") return "s3";
-  const li = stages.filter((s) => s.kind === "latent").findIndex((s) => s.id === stage.id);
-  return "s" + Math.min(Math.max(li + 1, 1), 3);
+  const list = Array.isArray(stages) ? stages : [];
+  const latents = list.filter((s) => s.kind === "latent");
+  if (stage.kind !== "video") {
+    const li = latents.findIndex((s) => s.id === stage.id);
+    return "s" + Math.max(li + 1, 1);
+  }
+  const byId = new Map(list.map((s) => [s.id, s]));
+  const baseOrd = Math.max(latents.length, 2) + 1; // 标准二采之后为 s3
+  const memo = new Map();
+  const videoOrd = (s, seen = new Set()) => {
+    if (!s || seen.has(s.id)) return baseOrd;
+    if (memo.has(s.id)) return memo.get(s.id);
+    const nextSeen = new Set(seen);
+    nextSeen.add(s.id);
+    let ord = baseOrd;
+    for (const fid of s.from || []) {
+      const up = byId.get(fid);
+      if (up && up.kind === "video") {
+        ord = Math.max(ord, videoOrd(up, nextSeen) + 1);
+      }
+    }
+    memo.set(s.id, ord);
+    return ord;
+  };
+  return "s" + videoOrd(stage);
 }
 
 /* 状态灯只认两个真事实：正在执行的节点落在本组 = 运行中；
@@ -247,16 +280,22 @@ function drawEdges(svg, stages, lay) {
 }
 
 function drawNodes(svg, stages, pos, state, host, onChange) {
+  const byId = {};
+  nodeList(host.bzStageIO?.graph).forEach((n) => { byId[n.id] = n; });
   stages.forEach((s) => {
     const post = s.kind === "post";
     const p = pos[s.id], on = isEnabled(state, s.id);
+    const manualOff = on
+      ? (s.members || []).filter((id) => { const m = byId[id]?.mode; return m === 2 || m === 4; }).length
+      : 0;
     const status = !on ? "off" : post ? (s.members.some((m) => String(m) === String(host.bzRunningNodeId)) ? "running" : "ready")
       : stageStatus((host.bzStageDetected?.stages || stages).find((x) => x.id === s.id) || s,
         (host.bzStageDetected?.stages || stages).filter((x) => x.kind !== "post"), host);
     const g = el("g", { class: `tnode${on ? "" : " off"}${state.sel === s.id ? " sel" : ""}` });
     const tip = el("title");
-    tip.textContent = post ? `${s.title} · ${on ? "已开启" : STATUS_TEXT.off}\n${fromText(s, stages)}\n关闭时画布组内节点静音灰显，提交按真实接线旁路` : `${s.title} · ${STATUS_TEXT[status]}\n`
-      + "点节点＝时间轴切到对应档案；右上开关＝阶段启停（关闭时整组节点在画布静音灰显、本次不跑）";
+    const manualTip = manualOff > 0 ? `\n⚠ 组内有 ${manualOff} 个手动静音/旁路节点，重开关一次可全部恢复` : "";
+    tip.textContent = (post ? `${s.title} · ${on ? "已开启" : STATUS_TEXT.off}\n${fromText(s, stages)}\n关闭时画布组内节点静音灰显，提交按真实接线旁路` : `${s.title} · ${STATUS_TEXT[status]}\n`
+      + "点节点＝时间轴切到对应档案；右上开关＝阶段启停（关闭时整组节点在画布静音灰显、本次不跑）") + manualTip;
     g.appendChild(tip);
     g.appendChild(el("rect", { class: `node-rect ${s.kind}`, x: p.x, y: p.y, width: NW, height: NH, rx: 10 }));
     g.appendChild(el("circle", { class: `stat-dot ${status}`, cx: p.x + 12, cy: p.y + 13, r: 4 }));
@@ -276,8 +315,10 @@ function drawNodes(svg, stages, pos, state, host, onChange) {
       if (post) {
         if (!s.controllable) { host.bzOnBlockedToggle?.(s, "group"); return; }
       }
-      state.toggles[s.id] = !on;
-      writeState(host, state); host.bzOnGroupToggle?.(); render(host, onChange);
+      const nextOn = !on;
+      state.toggles[s.id] = nextOn;
+      writeState(host, state); host.bzOnGroupToggle?.();
+      render(host, onChange, nextOn ? s.id : null);
     };
     // SVG 开关直接处理点击，避免依赖父卡片的选择事件和 dataset 命中。
     for (const control of Array.from(g.children).filter((x) => x.getAttribute?.("data-sw") != null || x.dataset?.sw != null)) {
@@ -298,7 +339,7 @@ function drawNodes(svg, stages, pos, state, host, onChange) {
   });
 }
 
-function render(host, onChange) {
+function render(host, onChange, forceEnableId = null) {
   const { container, graph } = host.bzStageIO;
   const svgBox = container.querySelector(".topo");
   if (svgBox) svgBox.innerHTML = "";
@@ -325,9 +366,10 @@ function render(host, onChange) {
   svg.setAttribute("width", lay.width);
   svg.setAttribute("height", lay.height);
   drawEdges(svg, visual, lay);
+  // 先执行 syncMute 再画节点，确保悬浮提示里的手动禁用计数与最新画布状态一致
+  syncMute(host, detected, forceEnableId);
   drawNodes(svg, visual, lay.pos, state, host, onChange);
   host.bzStageDetected = detected.mode === "group" ? detected : null;
-  syncMute(host, detected);
   if (onChange) onChange(host.bzStageDetected);
   return true;
 }

@@ -366,7 +366,7 @@ def _make_infer(net, fp16: bool):
 # ------------------------------------------------------------- 流式（边插边编码）
 
 def stream_interpolate(frames_iter, total_in: int, multiplier: int, fp16: bool,
-                       sink, progress=None, version: str = DEFAULT_VERSION) -> None:
+                       sink, progress=None, version: str = DEFAULT_VERSION) -> int:
     """流式插帧：逐帧喂 numpy uint8 RGB，边插边把帧吐给 sink。
 
     内存/显存峰值 = 模型 + 一对帧 + 2^倍数 个中间帧，与片长完全无关。
@@ -377,8 +377,8 @@ def stream_interpolate(frames_iter, total_in: int, multiplier: int, fp16: bool,
         raise RIFEError(str(exc)) from None
 
     net = load_model(fp16, version)
-    _stream(frames_iter, total_in, rounds, sink, _make_infer(net, fp16),
-            fp16=fp16, progress=progress)
+    return _stream(frames_iter, total_in, rounds, sink, _make_infer(net, fp16),
+                   fp16=fp16, progress=progress)
 
 
 __all__ = ["DEFAULT_VERSION", "MODEL_VERSIONS", "RIFEError", "ensure_model",

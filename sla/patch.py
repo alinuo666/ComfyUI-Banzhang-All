@@ -345,7 +345,8 @@ def _summarise(state, sparsity, blkq, blkk, min_seq_len,
 
 
 def _make_override(state, sparsity_ratio, blkq, blkk, min_seq_len,
-                   protect_audio=True, protect_cap=0, fixed_topk=False):
+                   protect_audio=True, protect_cap=0, fixed_topk=False,
+                   prev_override=None):
     topk_ratio = 1.0 - sparsity_ratio
 
     def override(func, q, k, v, heads, mask=None, attn_precision=None,
@@ -354,7 +355,7 @@ def _make_override(state, sparsity_ratio, blkq, blkk, min_seq_len,
         s_now = q.shape[2] if q.ndim >= 3 else 0
 
         def dense(why):
-            """按具体原因记一笔，再走原来的完整计算。"""
+            """按具体原因记一笔，再走原来的完整计算（优先链式透传上游后端如 ModelAttentionBackend）。"""
             state["dense"] += 1
             state["why"][why] = state["why"].get(why, 0) + 1
             lo, hi = state["why_len"].get(why, (s_now, s_now))
@@ -363,6 +364,12 @@ def _make_override(state, sparsity_ratio, blkq, blkk, min_seq_len,
                 state["dense_fail"] += 1
             else:
                 state["dense_short"] += 1
+            if prev_override is not None:
+                return prev_override(func, q, k, v, heads, mask=mask,
+                                     attn_precision=attn_precision,
+                                     skip_reshape=skip_reshape,
+                                     skip_output_reshape=skip_output_reshape,
+                                     **kwargs)
             return func(q, k, v, heads, mask=mask, attn_precision=attn_precision,
                         skip_reshape=skip_reshape,
                         skip_output_reshape=skip_output_reshape, **kwargs)
@@ -512,6 +519,10 @@ def _make_override(state, sparsity_ratio, blkq, blkk, min_seq_len,
                 pass
             return dense("内核报错")
 
+    override._is_h3sla_override = True
+    override._prev_override = prev_override
+    if prev_override is not None and getattr(prev_override, "container_function", None) is not None:
+        override.container_function = prev_override.container_function
     return override
 
 
@@ -849,6 +860,11 @@ def _h3_producer_attention(attn, x, rope_freqs, transformer_options, state,
     kw = comfy.model_management.cast_to(attn.k_norm.weight, device=x.device)
 
     sink, sink_q = _h3_sinks(transformer_options, n_tokens, sink_mode, blkk)
+    if sink_mode and sink[1] > sink[0]:
+        _tgt_blks = transformer_options.get("_h3sla_target_audio_blocks") or []
+        _ref_blks = transformer_options.get("_h3sla_ref_audio_blocks") or []
+        state["pinned_target"] = len(_tgt_blks) if _tgt_blks else max(0, sink_q[1] - sink_q[0])
+        state["pinned_ref"] = len(_ref_blks)
 
     if sink_mode and sink == (0, 0):
         layout = transformer_options.get("minimax_h3_layout")
@@ -1033,11 +1049,18 @@ def patch_h3_sla(model, sparsity_ratio=0.90, block_size=64, min_seq_len=0,
         except Exception:  # noqa: BLE001
             pass
 
-    # 注意力覆盖：给非 H3 的注意力调用兜底，同时也是块级替换不可用时的主路
+    # 注意力覆盖：给非 H3 的注意力调用兜底，同时也是块级替换不可用时的主路。
+    # 链式保留上游已挂的 optimized_attention_override（如 ModelAttentionBackend 的
+    # comfy_kitchen_int8），稠密回退步会继续走上游后端，避免互相覆盖；同时剥离
+    # 同款 SLA 覆盖防止重复套娃。
     to = patched.model_options.get("transformer_options", {}).copy()
+    prev_override = to.get("optimized_attention_override")
+    while getattr(prev_override, "_is_h3sla_override", False):
+        prev_override = getattr(prev_override, "_prev_override", None)
     to["optimized_attention_override"] = _make_override(
         state, float(sparsity_ratio), blkq, blkk, int(min_seq_len),
-        bool(protect_audio), int(protect_cap), fixed_topk=bool(fixed_topk))
+        bool(protect_audio), int(protect_cap), fixed_topk=bool(fixed_topk),
+        prev_override=prev_override)
     patched.model_options["transformer_options"] = to
 
     patched.add_wrapper_with_key(
