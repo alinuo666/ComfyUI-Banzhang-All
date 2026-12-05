@@ -158,7 +158,7 @@ Please open a GitHub Issue and include your ComfyUI version plus the last lines 
 
 如果这套节点省了时间，欢迎请作者喝杯咖啡。完全自愿，与功能无关。
 
-下面是**打赏码**；后文「联系与更新」里的微信二维码用于加好友，两者不同。
+下面是**打赏码**；后文「⚠️💗有问题进群讨论」里的微信二维码用于加好友，两者不同。
 
 <table>
   <tr>
@@ -283,7 +283,7 @@ Please open a GitHub Issue and include your ComfyUI version plus the last lines 
 - RelayVSR：新增下游消费检测，仅在下游真的接线时才报错。
 - README 增加模型网盘链接。
 
-## 联系与更新
+## ⚠️💗有问题进群讨论
 
 - B 站主页：[班长captain](https://space.bilibili.com/15838129?spm_id_from=333.788.0.0)
 - 微信：点开下方二维码放大后扫码
