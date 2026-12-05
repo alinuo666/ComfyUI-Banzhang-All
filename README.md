@@ -64,6 +64,14 @@ Note: model weights carry their own license — the MiniMax H3 Community License
 
 ## Changelog
 
+### 2026-12-05
+
+- New: **H3 multi-character swap** — single-person direct output plus multi-character normal/skeleton guidance, with native SAM3 tracking; merged from ComfyUI-BanZhang-H3-MultiSwap.
+- New: **Workflow Monitor** — an all-in-one dashboard for the whole workflow.
+- New: compact **LoRA quantization support** — int8 row-wise and NF4 group-wise dequantization for the in-house loader.
+- Added: LoRA INT8 loader updates, shot slicer, facefix, VAE decode, upscale, RIFE and RTX VFX improvements; Director Studio front-end and ripple/shot/clip board updates.
+- Removed: the legacy hot-reload module and its front-end file.
+
 ### 2026-11-30
 
 - New: **smart shot slicer & seamless merge** — single-frame shot-cut detection, segments aligned to the MiniMax-H3 17n+5 frame grid, chunked downscaling to avoid memory spikes.
@@ -202,6 +210,14 @@ Please open a GitHub Issue and include your ComfyUI version plus the last lines 
 注意：模型权重有独立许可，MiniMax H3 Community License 含地域与营收门槛等限制，商用前请自行确认；`NOTICE.md` 所列第三方组件（尤其 `_h3mc/`，GPLv3）也不在可授权范围内，仍须遵守各自许可。
 
 ## 更新日志
+
+### 2026-12-05
+
+- 新增：**H3 多角色替换** —— 单人直出＋多角色法线/骨骼引导，接入原生 SAM3 追踪；合并自 ComfyUI-BanZhang-H3-MultiSwap。
+- 新增：**工作流全景总控台**节点，统一查看整条工作流状态。
+- 新增：**紧凑量化 LoRA 支持** —— 自家加载器支持 int8 逐行与 NF4 逐组反量化。
+- 更新：LoRA INT8 加载器、镜头切片、人脸修复、VAE 解码、放大、RIFE 与 RTX 视频特效；导演台前端、涟漪/镜头/分镜轨同步更新。
+- 移除：旧热重载模块及其前端文件。
 
 ### 2026-11-30
 
