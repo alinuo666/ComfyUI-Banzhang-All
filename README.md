@@ -65,6 +65,13 @@ Note: model weights carry their own license — the MiniMax H3 Community License
 
 ## Changelog
 
+### 2026-12-05 (2)
+
+- Improved: **face repair** — optional H3 CLIP input for a dedicated single-face prompt, avoiding complex scene prompts interfering with close-ups (falls back to the upstream positive condition when not connected).
+- Added: **SAM3.1 face-tracking cache** — persists lightweight metadata and compressed low-res masks so parameter tweaks skip re-detection; automatic LRU cleanup.
+- Added: **scoped lossless H3 VAE encode acceleration** and VRAM cleanup — active only inside the encoder session, auto-falls back for unknown VAEs.
+- Fixed: **MoGe normals** — built-in normal estimation/render replaces a private upstream function; no longer fails to register on older ComfyUI builds.
+
 ### 2026-12-05
 
 - New: **H3 multi-character swap** — single-person direct output plus multi-character normal/skeleton guidance, with native SAM3 tracking; merged from ComfyUI-BanZhang-H3-MultiSwap.
@@ -212,6 +219,13 @@ Please open a GitHub Issue and include your ComfyUI version plus the last lines 
 注意：模型权重有独立许可，MiniMax H3 Community License 含地域与营收门槛等限制，商用前请自行确认；`NOTICE.md` 所列第三方组件（尤其 `_h3mc/`，GPLv3）也不在可授权范围内，仍须遵守各自许可。
 
 ## 更新日志
+
+### 2026-12-05（二）
+
+- 优化：**人脸修复** —— 新增可选 H3 CLIP 输入，接上后自动启用专用单脸修复提示词，避免导演台复杂场景词干扰特写；不接则复用上游正条件。
+- 新增：**SAM3.1 人脸追踪缓存** —— 持久化轻量元数据与压缩低分辨率掩码，调参重跑秒过检测，自动 LRU 清理。
+- 新增：**作用域内 H3 VAE 无损编码加速**与显存水位清理 —— 仅在编码会话内生效，未知 VAE 自动回退原生路径。
+- 修复：**MoGe 法线计算** —— 内置法线估算/渲染替代上游私有函数，旧版 ComfyUI 不再注册失败。
 
 ### 2026-12-05
 
