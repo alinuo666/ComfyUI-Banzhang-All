@@ -11,8 +11,86 @@ import time
 
 import numpy as np
 import torch
+import torch.nn.functional as F
 
-from . import confirm, detection, frames, preview, render
+from . import confirm, detect_cache, detection, frames, preview, render
+
+# 专用单脸修复提示词（仅在用户接上可选端口 h3_clip 时启用，避免主画布复杂场景词干扰特写）
+DEDICATED_FACE_PROMPT = (
+    "Live-action video restoration of a single person in a face crop. "
+    "Preserve the person's identity, appearance, age, hair, pose, eye direction, "
+    "expressions, lip movement, lighting, camera motion and original background. "
+    "Recover natural facial anatomy, eyes, mouth and realistic skin detail. "
+    "Maintain consistent identity and motion throughout the sequence."
+)
+
+
+def _encode_dedicated_face_positive(h3_clip):
+    """用 H3 文本编码器编码专用单脸修复提示词，失败返回 (None, 原因)。"""
+    if h3_clip is None:
+        return None, ""
+    try:
+        try:
+            tokens = h3_clip.tokenize(DEDICATED_FACE_PROMPT, minimax_ref_items=[])
+        except TypeError:
+            tokens = h3_clip.tokenize(DEDICATED_FACE_PROMPT)
+        return h3_clip.encode_from_tokens_scheduled(tokens), ""
+    except Exception as exc:
+        return None, str(exc).splitlines()[0][:80]
+
+# 近景已清晰大脸自动保护阈值（中位人脸高度 >= CLEAR_FACE_HEIGHT_PX 且清晰度 >= CLEAR_SHARPNESS_MIN）
+CLEAR_FACE_HEIGHT_PX = 240.0
+CLEAR_SHARPNESS_MIN = 0.70
+
+
+def assess_face_clarity(images, face, clear_face_px=CLEAR_FACE_HEIGHT_PX):
+    """基于拉普拉斯方差评估单张人脸的真实清晰度与像素高度。
+
+    返回 dict: {median_h, sharpness, already_clear}。
+    仅抽样最多 12 帧有效框，在 96x96 灰度图上计算，开销极低（<5ms/人）。
+    """
+    boxes = face.get("boxes") or []
+    n_img = int(images.shape[0])
+    img_h, img_w = int(images.shape[1]), int(images.shape[2])
+    valid_idx = [i for i, b in enumerate(boxes[:n_img]) if b is not None]
+    if not valid_idx:
+        return {"median_h": 0.0, "sharpness": 0.0, "already_clear": False}
+
+    heights = [max(1.0, float(boxes[i][3]) - float(boxes[i][1])) for i in valid_idx]
+    median_h = float(np.median(heights))
+
+    sample_idx = valid_idx
+    if len(sample_idx) > 12:
+        sample_idx = [valid_idx[int(round(p))] for p in np.linspace(0, len(valid_idx) - 1, 12)]
+
+    lap_vars = []
+    for idx in sample_idx:
+        x0, y0, x1, y1 = (float(v) for v in boxes[idx])
+        side = max(8.0, max(x1 - x0, y1 - y0) * 1.25)
+        cx, cy = (x0 + x1) * 0.5, (y0 + y1) * 0.5
+        rx0 = max(0, int(round(cx - side * 0.5)))
+        ry0 = max(0, int(round(cy - side * 0.5)))
+        rx1 = min(img_w, max(rx0 + 4, int(round(cx + side * 0.5))))
+        ry1 = min(img_h, max(ry0 + 4, int(round(cy + side * 0.5))))
+        patch = images[idx, ry0:ry1, rx0:rx1, :3].detach().float()
+        if patch.shape[0] < 4 or patch.shape[1] < 4:
+            continue
+        p96 = F.interpolate(
+            patch.movedim(-1, 0).unsqueeze(0), size=(96, 96),
+            mode="bilinear", align_corners=False)[0]
+        gray = 0.299 * p96[0] + 0.587 * p96[1] + 0.114 * p96[2]
+        lap = (-4.0 * gray[1:-1, 1:-1] + gray[:-2, 1:-1] + gray[2:, 1:-1]
+               + gray[1:-1, :-2] + gray[1:-1, 2:])
+        lap_vars.append(float(lap.var().item()))
+
+    raw = float(np.median(lap_vars)) if lap_vars else 0.0
+    sharpness = float(np.clip(np.log1p(raw * 2500.0) / 5.0, 0.0, 1.0))
+    already_clear = (median_h >= float(clear_face_px)) and (sharpness >= CLEAR_SHARPNESS_MIN)
+    return {
+        "median_h": median_h,
+        "sharpness": sharpness,
+        "already_clear": bool(already_clear),
+    }
 
 # [引擎时间戳] 进成本行 .py 的加载时间戳 —— 「改了没生效」十有八九是旧进程
 # 还在跑：状态行直接报引擎版本，和磁盘 mtime 对不上就是没重启。
@@ -149,7 +227,8 @@ def execute(images, model=None, positive=None, vae=None,
             crop_mode="auto", crop_scale=1.4, megapixels=0.5,
             steps=4, denoise=0.3, feather=8, node_id=None, fps=24.0,
             crop_padding=None, crop_long_edge=None, redraw_scope="per_face",
-            disabled_faces=None, confirm_before_sample=True, av_latent=None):
+            disabled_faces=None, confirm_before_sample=True, av_latent=None,
+            h3_clip=None):
     """返回 (修好的帧, info)。info 含 backend/faces/report/log。
 
     node_id：面板事件的目标（来自 UNIQUE_ID 隐藏输入）；为空时预览整体静默，
@@ -168,19 +247,28 @@ def execute(images, model=None, positive=None, vae=None,
             "report": "❌ 像素精修需要「H3模型」「正条件」「编解码VAE」三口，缺一口无法运行",
         }
 
-    sam3_cond, cond_note = detection.encode_prompt(sam3_clip, sam3_prompt)
-    if sam3_cond is None:
-        preview.stage(node_id, "提示词未生效")
-        return images, {
-            "backend": "none", "faces": [], "coverage": 0.0, "av_latent": av_latent,
-            "report": "⚠️ %s —— 帧序列原样透传" % cond_note,
-        }
+    T_img, H_img, W_img = int(images.shape[0]), int(images.shape[1]), int(images.shape[2])
+    cache_key = detect_cache.build_cache_key(images, sam3_prompt, sam3_threshold, sam3_model)
+    det = detect_cache.load_detection(cache_key, T_img, H_img, W_img)
+    cache_hit = det is not None
+    if cache_hit:
+        preview.stage(node_id, "命中检测缓存，跳过 SAM3.1")
+    else:
+        sam3_cond, cond_note = detection.encode_prompt(sam3_clip, sam3_prompt)
+        if sam3_cond is None:
+            preview.stage(node_id, "提示词未生效")
+            return images, {
+                "backend": "none", "faces": [], "coverage": 0.0, "av_latent": av_latent,
+                "report": "⚠️ %s —— 帧序列原样透传" % cond_note,
+            }
 
-    preview.stage(node_id, "SAM3.1 追踪人脸")
-    det = detection.detect_faces(images, None, vae=None,
-                                 sam3_model=sam3_model, sam3_cond=sam3_cond,
-                                 sam3_threshold=sam3_threshold,
-                                 sam3_clip=sam3_clip)
+        preview.stage(node_id, "SAM3.1 追踪人脸")
+        det = detection.detect_faces(images, None, vae=None,
+                                     sam3_model=sam3_model, sam3_cond=sam3_cond,
+                                     sam3_threshold=sam3_threshold,
+                                     sam3_clip=sam3_clip)
+        if det.get("faces"):
+            detect_cache.save_detection(cache_key, det, T_img, H_img, W_img)
     faces = det.get("faces", [])
     backend = det.get("backend", "none")
     base_info = {"backend": backend, "faces": faces, "coverage": 0.0, "av_latent": av_latent}
@@ -195,20 +283,43 @@ def execute(images, model=None, positive=None, vae=None,
     clean_positive, stripped = clean_conditioning(positive)
     info["cond_stripped"] = stripped
     log = info.setdefault("log", [])
+    if cache_hit:
+        log.append("检测缓存命中（%s），已跳过 SAM3.1 重复追踪" % cache_key[:10])
+    if h3_clip is not None:
+        ded_pos, ded_err = _encode_dedicated_face_positive(h3_clip)
+        if ded_pos is not None:
+            clean_positive = ded_pos
+            log.append("已启用专用单脸修复提示词（H3文本编码）")
+        else:
+            log.append("⚠️ 专用修脸提示词编码失败，已回退上游正条件：%s" % ded_err)
     # 检出是谁 → 立刻给每个人推一路「修复前」小视频。编码 112 秒 + 采样几分钟里
     # 每格都在动：既看得见跟的是哪张脸，也分得清「在跑」和「卡住」。
     preview.stage(node_id, "推送各脸原片预览")
     n_pv = preview.faces(node_id, images, faces, kind="before", fps=fps)
     if n_pv:
         log.append("已推 %d 路修复前小视频（每人 12 帧、边长 128）" % n_pv)
-    # 「为什么是这几个人」的证据：每个人由哪几段追踪合并、在各段里活了多少帧。
+    # 「为什么是这几个人」的证据 + 清晰度评估：自动识别已清晰近景大脸建议跳过，防把清晰特写修歪。
+    auto_clear_ids = []
     for f in faces:
+        clarity = assess_face_clarity(images, f)
+        f["clarity"] = clarity
+        idx_int = int(f.get("index", -1))
+        if clarity["already_clear"] and idx_int >= 0:
+            auto_clear_ids.append(idx_int)
         tr = f.get("tracks") or [f.get("index")]
-        log.append("人#%s ← 追踪段 %s（有效 %s 帧，最佳框 %.0f×%.0f）" % (
+        clear_tag = "，已清晰大脸建议跳过" if clarity["already_clear"] else ""
+        log.append("人#%s ← 追踪段 %s（有效 %s 帧，中位高 %.0fpx，清晰度 %.2f%s）" % (
             f.get("index"), "/".join(str(t) for t in tr),
             f.get("frames_valid", "?"),
-            float(f["box"][2]) - float(f["box"][0]),
-            float(f["box"][3]) - float(f["box"][1])))
+            clarity["median_h"], clarity["sharpness"], clear_tag))
+
+    merged_disabled = list(dict.fromkeys(
+        [int(x) for x in (disabled_faces or []) if isinstance(x, (int, float))] + auto_clear_ids
+    ))
+    if auto_clear_ids:
+        log.append("近景清晰大脸保护：自动建议跳过人 %s（确认面板中可随时手动勾回）"
+                   % "/".join("#%d" % i for i in auto_clear_ids))
+
     if confirm_before_sample and node_id:
         preview._send(node_id, {
             "kind": "await_confirm",
@@ -216,9 +327,11 @@ def execute(images, model=None, positive=None, vae=None,
                 {"index": int(f.get("index", i)), "thumb": f.get("thumb")}
                 for i, f in enumerate(faces)
             ],
-            "disabled_faces": [int(x) for x in (disabled_faces or []) if isinstance(x, (int, float))],
+            "disabled_faces": merged_disabled,
         })
-        disabled_faces = confirm.wait_for_confirm(node_id, disabled_faces)
+        disabled_faces = confirm.wait_for_confirm(node_id, merged_disabled)
+    else:
+        disabled_faces = merged_disabled
     info["disabled_faces"] = [int(x) for x in (disabled_faces or []) if isinstance(x, (int, float))]
 
     disabled_set = set(info["disabled_faces"])

@@ -172,6 +172,7 @@ const PORT_LABELS = {
   sam3_model: "SAM3.1模型",
   sam3_clip: "SAM3.1文本编码",
   av_latent: "原AV潜空间（可选）",
+  h3_clip: "H3文本编码（可选）",
 };
 
 function pinPortLabels(n) {

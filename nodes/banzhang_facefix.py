@@ -86,6 +86,8 @@ class BanZhang_FaceFixStudio:
                 "crop_padding": ("INT", {"default": -1, "min": -1, "max": 512, "step": 1}),
                 "crop_long_edge": ("INT", {"default": -1, "min": -1, "max": 4096, "step": 16}),
                 "redraw_scope": (["merged", "per_face"], {"default": "per_face"}),
+                # 可选：接 H3 文本编码器后自动启用专用单脸修复提示词，避免导演台复杂场景词干扰特写；不接则复用上游正条件。
+                "h3_clip": ("CLIP",),
             },
             "hidden": {"unique_id": "UNIQUE_ID", "prompt": "PROMPT"},
         }
@@ -100,7 +102,8 @@ class BanZhang_FaceFixStudio:
             sam3_model, sam3_clip, sam3_prompt, sam3_threshold,
             裁剪模式, 包边比例, 放大百万像素, steps, denoise, feather,
             unique_id=None, av_latent=None,
-            crop_padding=None, crop_long_edge=None, redraw_scope="per_face", prompt=None):
+            crop_padding=None, crop_long_edge=None, redraw_scope="per_face",
+            h3_clip=None, prompt=None):
         try:
             project = json.loads(project_data) if str(project_data).strip() else {}
         except Exception:
@@ -127,7 +130,7 @@ class BanZhang_FaceFixStudio:
             fps=24.0, crop_padding=crop_padding, crop_long_edge=crop_long_edge,
             redraw_scope=redraw_scope, disabled_faces=disabled_faces,
             confirm_before_sample=confirm_before_sample and not (batch and submission.get("facefix_auto_confirm")),
-            av_latent=av_latent)
+            av_latent=av_latent, h3_clip=h3_clip)
         report = info.get("report", "")
         fixed_latent = info.get("av_latent")
         if batch:

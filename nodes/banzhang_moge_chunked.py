@@ -6,7 +6,28 @@ from __future__ import annotations
 import torch
 import comfy.utils
 import comfy.model_management as model_management
-from comfy_extras.nodes_moge import _normals_from_points, _render_normal
+
+
+# 内置法线计算与渲染工具，避免依赖 comfy_extras.nodes_moge 的私有函数
+# （官方原版无 _render_normal，旧版 ComfyUI 无该模块，顶层导入会导致节点直接注册失败）
+def _normals_from_points(points: torch.Tensor) -> torch.Tensor:
+    """从 (B, H, W, 3) 相机空间点云估算表面法线（MoGe v1 无独立法线头时的回退）。"""
+    finite = torch.isfinite(points).all(dim=-1)
+    pts = torch.where(finite.unsqueeze(-1), points, torch.zeros_like(points))
+    dx = pts[..., :, 2:, :] - pts[..., :, :-2, :]
+    dy = pts[..., 2:, :, :] - pts[..., :-2, :, :]
+    dx = torch.nn.functional.pad(dx.permute(0, 3, 1, 2), (1, 1, 0, 0)).permute(0, 2, 3, 1)
+    dy = torch.nn.functional.pad(dy.permute(0, 3, 1, 2), (0, 0, 1, 1)).permute(0, 2, 3, 1)
+    # OpenCV 坐标系 Y 轴向下，使用 dy × dx 保证法线朝向与 MoGe v2 预测法线一致
+    n = torch.cross(dy, dx, dim=-1)
+    n = torch.nn.functional.normalize(n, dim=-1)
+    return torch.where(finite.unsqueeze(-1), n, torch.zeros_like(n))
+
+
+def _render_normal(normal: torch.Tensor, opengl: bool) -> torch.Tensor:
+    """将 OpenCV 相机空间法线映射到 [0, 1] 法线图（DirectX 仅翻转 Z，OpenGL 翻转 Y/Z）。"""
+    signs = normal.new_tensor([1.0, -1.0 if opengl else 1.0, -1.0])
+    return (normal * signs * 0.5 + 0.5).clamp(0.0, 1.0)
 
 _DETAIL_PRESETS = {
     "快速(省时)": 2,
