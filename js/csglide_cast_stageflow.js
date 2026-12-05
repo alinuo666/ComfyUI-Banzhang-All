@@ -190,7 +190,7 @@ export function installStageFlowUI(ui) {
         }
       }
     } catch (_) { /* 拓扑还原失败不阻断切工程 */ }
-    flow.repaint();
+    flow.repaint("ALL");
     paintRunBtn();
     void refreshFiles({ syncSelection: true });
   }

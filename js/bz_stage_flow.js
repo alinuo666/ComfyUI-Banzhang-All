@@ -83,10 +83,14 @@ function syncMute(host, detected, forceEnableId = null) {
   }
   controlled.forEach((s) => {
     const on = isEnabled(state, s.id);
-    const forceRevive = on && forceEnableId != null && s.id === forceEnableId;
-    s.members.forEach((id) => {
-      const n = byId[id];
-      if (!n) return;
+    const members = (s.members || []).map((id) => ({ id, n: byId[id] })).filter((x) => x.n);
+    const allMuted = on && members.length > 0 && members.every((x) => x.n.mode === 2);
+    const forceRevive = on && (
+      forceEnableId === "ALL"
+      || (forceEnableId != null && String(s.id) === String(forceEnableId))
+      || allMuted
+    );
+    members.forEach(({ id, n }) => {
       if (!on) {
         if (n.mode !== 2) {
           if (orig[id] == null) orig[id] = n.mode || 0;
@@ -94,7 +98,8 @@ function syncMute(host, detected, forceEnableId = null) {
           changed = true;
         }
       } else if (forceRevive) {
-        // 用户亲手点开阶段开关：接管组内所有被 Ctrl+M(2) / Ctrl+B(4) 禁用的节点并清空脏 orig。
+        // 用户亲手点开阶段开关 / 切工程还原 / 整组全静音与“开关已开”矛盾时：
+        // 统一拉回激活态(0)并清空脏 orig，避免拓扑显示开启但画布整组仍是静音。
         if (n.mode === 2 || n.mode === 4) {
           n.mode = 0;
           changed = true;
@@ -107,7 +112,11 @@ function syncMute(host, detected, forceEnableId = null) {
       }
     });
   });
-  if (changed) graph.canvas?.setDirtyCanvas?.(true, true);
+  if (changed) {
+    host.setDirtyCanvas?.(true, true);
+    graph.setDirtyCanvas?.(true, true);
+    graph.canvas?.setDirtyCanvas?.(true, true);
+  }
 }
 
 /* 阶段 → 档案档位（泛化支持任意 N 采 s1/s2/s3/s4...）：
@@ -305,10 +314,15 @@ function drawNodes(svg, stages, pos, state, host, onChange) {
     const from = el("text", { class: "tfrom", x: p.x + 12, y: p.y + 33 });
     from.textContent = on ? fromText(s, stages) : STATUS_TEXT.off;
     g.appendChild(from);
-    g.appendChild(el("rect", { class: `sw ${on ? "on" : ""}`, "data-sw": s.id,
+    const swGroup = el("g", { class: "sw-hit", "data-sw": s.id, style: "cursor:pointer" });
+    swGroup.appendChild(el("rect", {
+      x: p.x + NW - 40, y: p.y + 3, width: 36, height: 22, rx: 9, fill: "transparent", "data-sw": s.id,
+    }));
+    swGroup.appendChild(el("rect", { class: `sw ${on ? "on" : ""}`, "data-sw": s.id,
       x: p.x + NW - 36, y: p.y + 7, width: 28, height: 14, rx: 7 }));
-    g.appendChild(el("circle", { class: `sw-knob ${on ? "on" : ""}`, "data-sw": s.id,
+    swGroup.appendChild(el("circle", { class: `sw-knob ${on ? "on" : ""}`, "data-sw": s.id,
       cx: p.x + NW - (on ? 15 : 29), cy: p.y + 14, r: 5 }));
+    g.appendChild(swGroup);
     const toggle = (ev) => {
       ev.stopPropagation?.();
       if (host.bzStageBusy?.()) { host.bzOnBlockedToggle?.(s, "busy"); return; }
@@ -320,14 +334,12 @@ function drawNodes(svg, stages, pos, state, host, onChange) {
       writeState(host, state); host.bzOnGroupToggle?.();
       render(host, onChange, nextOn ? s.id : null);
     };
-    // SVG 开关直接处理点击，避免依赖父卡片的选择事件和 dataset 命中。
-    for (const control of Array.from(g.children).filter((x) => x.getAttribute?.("data-sw") != null || x.dataset?.sw != null)) {
-      control.onclick = toggle;
-      control.onpointerdown = (ev) => ev.stopPropagation?.();
-    }
+    // 开关轨道、圆点与透明扩大热区统一收进 swGroup，鼠标微移跨元素也不会误触发卡片选择。
+    swGroup.onclick = toggle;
+    swGroup.onpointerdown = (ev) => ev.stopPropagation?.();
     g.onclick = (ev) => {
       ev.stopPropagation?.();
-      if (ev.target?.dataset?.sw != null || ev.target?.getAttribute?.("data-sw") != null) { toggle(ev); return; }
+      if (ev.target?.closest?.("[data-sw]")) { toggle(ev); return; }
       if (host.bzStageBusy?.()) { host.bzOnBlockedToggle?.(s, "busy"); return; }
       if (post) return;
       const previous = state.sel;
@@ -379,7 +391,7 @@ export function installStageFlow({ graph, container, node, onChange, onSelect, o
   node.bzOnSelect = onSelect;
   node.bzOnBlockedToggle = onBlockedToggle;
   const ok = render(node, onChange);
-  return { ok, repaint: () => render(node, onChange) };
+  return { ok, repaint: (forceEnableId = null) => render(node, onChange, forceEnableId) };
 }
 
 export function enabledStages(node) {

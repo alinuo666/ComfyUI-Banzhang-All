@@ -361,6 +361,18 @@ function install() {
     if (planGroup && !groupEnabled.length) {
       throw new Error("请至少启用一个阶段后再运行");
     }
+    if (planGroup && !isExplicit && workflow?.output) {
+      const enabledSet = new Set(groupEnabled.map(String));
+      const deadStages = (detection.stages || []).filter((s) =>
+        enabledSet.has(String(s.id))
+        && Array.isArray(s.members) && s.members.length > 0
+        && !s.members.some((id) => workflow.output[String(id)])
+      );
+      if (deadStages.length) {
+        const names = deadStages.map((s) => `「${s.title || s.id}」`).join("、");
+        throw new Error(`阶段 ${names} 在拓扑图已开启，但画布上该组节点仍处于静音/禁用状态 —— 请在拓扑图上重开关一次该阶段（或按 Ctrl+M 取消静音）后再运行`);
+      }
+    }
     try {
       /* 「全部渲染」的循环里已经 flush + applyToPrompt 过了，它提交的每一段
          都会经过这里 —— 再做一遍纯属重复劳动，直接放行。 */
