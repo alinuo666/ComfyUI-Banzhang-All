@@ -183,11 +183,15 @@ export function planExecution(output, snapshot, options) {
       return liveOutputs(id, slot, wanted);
     }
     const group = owner.get(id), pending = [id], seen = new Set(), found = new Map(), next = new Set([...visiting, key]);
-    // 修脸的 AV 输出只透传原 AV 输入；像素输入是同一视频的另一条依赖。
-    if (wanted === "LATENT" && nodes[id]?.class_type === "BanZhang_FaceFixStudio") {
-      const media = edgesInto(id).find((edge) => edge.name === "av_latent" && edge.type === "LATENT");
-      if (media) return resolve(media.from, media.slot, wanted, targetId, next, liveOnly);
-    }
+    const facePassThrough = (nodeId, mediaType) => {
+      if (nodes[nodeId]?.class_type !== "BanZhang_FaceFixStudio") return null;
+      if (mediaType === "LATENT") return edgesInto(nodeId).find((edge) => edge.name === "av_latent" && edge.type === "LATENT") || null;
+      if (mediaType === "IMAGE") return edgesInto(nodeId).find((edge) => edge.name === "frames" && edge.type === "IMAGE") || null;
+      return null;
+    };
+    // 修脸的 AV/像素输出各自唯一透传对应的原输入（av_latent / frames），另一条媒体边是同一视频的辅助依赖。
+    const facePass = facePassThrough(id, wanted);
+    if (facePass) return resolve(facePass.from, facePass.slot, wanted, targetId, next, liveOnly);
     // 任何被关闭的「正式阶段组」（二采、三采、四采…）产出 VIDEO 时，
     // 绝不允许 liveOnly=true 穿透它去偷更上游（如一采/二采）的活视频 ——
     // 必须停在该阶段边界并回落到导演台读档口（二采→port 10，三采/四采等→port 12 通用视频总线）。
@@ -207,7 +211,8 @@ export function planExecution(output, snapshot, options) {
       const current = pending.pop();
       if (seen.has(current)) continue;
       seen.add(current);
-      for (const e of edgesInto(current)) {
+      const pass = facePassThrough(current, wanted);
+      for (const e of pass ? [pass] : edgesInto(current)) {
         if (!MEDIA.has(e.type) && e.type !== "*") continue;
         if (owner.get(e.from)?.id === group.id) { pending.push(e.from); continue; }
         for (const link of resolve(e.from, e.slot, wanted, targetId, next, liveOnly)) found.set(link.join(":"), link);
@@ -234,6 +239,14 @@ export function planExecution(output, snapshot, options) {
     for (const e of edgesInto(id)) {
       // 放大参数的顺序等待只约束本次在跑的一采，读档任务不依赖它。
       if (nodes[id]?.class_type === "BanZhang_MMH3_UpscaleParams" && e.name === "🔗 顺序等待"
+        && (off.has(e.from) || archivedFirst.size && firstMembers.has(e.from))) {
+        delete spec.inputs[e.name];
+        continue;
+      }
+      // 终极放大的「空间分块参数」为两用口：接入非 H3_SPATIAL_PARAM 时作顺序等待，
+      // 同样只约束本次在跑的上游，关闭或读档一采时拆掉该连线，不误判缺失媒体或误接存档。
+      if (nodes[id]?.class_type === "BanZhang_MMH3_Upscale" && e.name === "空间分块参数"
+        && outputType(e.from, e.slot) !== "H3_SPATIAL_PARAM"
         && (off.has(e.from) || archivedFirst.size && firstMembers.has(e.from))) {
         delete spec.inputs[e.name];
         continue;

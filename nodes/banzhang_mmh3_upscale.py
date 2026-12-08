@@ -2853,6 +2853,30 @@ def _detect_audio_driver(latent_dict, prompt):
     return False, "纯 AI 生成音画"
 
 
+def _is_spatial_param(val):
+    """判定「空间分块参数」两用口传入的是否为有效的空间分块参数字典。"""
+    if not isinstance(val, dict):
+        return False
+    # 排除其它节点常见的字典输出（LATENT / AUDIO / 放大参数 / 时间分块参数等）
+    if any(k in val for k in ("samples", "waveform", "model_name", "chunk_frames")):
+        return False
+    has_tile = False
+    for key in ("tw", "th"):
+        if key in val:
+            num = val[key]
+            if isinstance(num, bool) or not isinstance(num, (int, float)) or num <= 0:
+                return False
+            has_tile = True
+    if not has_tile:
+        return False
+    for key in ("ol_w", "ol_h", "mt"):
+        if key in val:
+            num = val[key]
+            if isinstance(num, bool) or not isinstance(num, (int, float)) or num < 0:
+                return False
+    return True
+
+
 class BanZhang_MMH3_Upscale:
     """终极放大主节点：内置放大（可选）+ 可选的时间分块 / 空间分块重采样。
     视频始终采用重采样结果；音频恒透传一采原始音频（2026-11-08 起移除
@@ -2879,7 +2903,10 @@ class BanZhang_MMH3_Upscale:
             "optional": {
                 "sigmas": ("SIGMAS", {"tooltip": "可选外部 sigma 调度，连接后内置调度器/步数/去噪失效。"}),
                 "放大参数": (H3_UPSCALE_PARAM, {"tooltip": "「H3 终极放大参数」的放大输出。不连则跳过放大。"}),
-                "空间分块参数": (H3_SPATIAL_PARAM, {"tooltip": "「H3 终极放大参数」的空间分块输出。不连则不切分。"}),
+                "空间分块参数": ("*", {"tooltip": "两用口：① 接「H3 终极放大参数」的「空间分块参数」输出 → 走空间分块路线；\n"
+                                                    "② 接其它节点的任意输出（如一采的「视频合并」）→ 走「🔗 顺序等待」路线，"
+                                                    "强制等它跑完再执行本节点，不读取数据、不强制空间分块；\n"
+                                                    "不连则按默认顺序执行（显存不足时仍自动兜底）。"}),
                 "时间分块参数": (H3_TEMPORAL_PARAM, {"tooltip": "「H3 终极放大参数」的时间分块输出。不连则整条一次性重采样。\n"
                                                               "连上后按 H3 的时间帧网格切成若干段逐段重采样，"
                                                               "显存峰值只与单段长度有关（长片必备）。\n"
@@ -2887,6 +2914,11 @@ class BanZhang_MMH3_Upscale:
                                                               "（先切时间、每段内再切空间）。\n"
                                                               "段与段之间靠「上一段的真实输出锁进下一段开头」接力，"
                                                               "那段只读不重画，所以内容不会漂移、接缝不会重影。"}),
+                "音频重绘强度": ("FLOAT", {
+                    "default": 0.0, "min": 0.0, "max": 1.0, "step": 0.05,
+                    "tooltip": "控制本轮放大重绘对音频的重绘程度：0.0 = 完全透传一采原音（保护原声与口型）；"
+                               "1.0 = 完全采纳重绘后的音频；0~1 之间按比例与原音融合（如 0.5）。",
+                }),
             },
             "hidden": {"prompt": "PROMPT", "unique_id": "UNIQUE_ID"},
         }
@@ -2899,7 +2931,7 @@ class BanZhang_MMH3_Upscale:
     def enhance(self, 潜空间, 条件, 模型, sigmas=None, 随机种子=0, 采样器="euler",
                 调度器="simple", 步数=1, 去噪强度=0.2,
                 放大参数=None, 空间分块参数=None, 时间分块参数=None,
-                跨段接力="自动（推荐）", prompt=None, unique_id=None):
+                音频重绘强度=0.0, 跨段接力="自动（推荐）", prompt=None, unique_id=None):
         samples = 潜空间["samples"]
         if not is_h3_av_latent(samples):
             raise ValueError("期望 MiniMax H3 AV 潜变量（嵌套 视频+音频）")
@@ -3067,9 +3099,9 @@ class BanZhang_MMH3_Upscale:
                       "        长片一采请改用导演台的「潜空间续写」（专为段间衔接设计）；\n"
                       "        或把「每块帧数」加到超过总帧数（= 退化成不切时间块）。")
 
-        # 空间分块（长边单轴，对齐第三方）
+        # 空间分块（长边单轴，对齐第三方；「空间分块参数」为两用口，接其它输出时走顺序等待）
         n_tiles, tile_overlap = 1, 8
-        if 空间分块参数 is not None:
+        if 空间分块参数 is not None and _is_spatial_param(空间分块参数):
             sp = 空间分块参数
             tile_px = sp.get("tw", sp.get("th", 40))
             long_edge = max(H, W)
@@ -3086,7 +3118,9 @@ class BanZhang_MMH3_Upscale:
                     n_tiles, H, W, chunk_t, comfy.model_management.get_torch_device(),
                     model_patcher=模型, overlap=tile_overlap)
         else:
-            # 未连空间分块参数时，若单段整幅激活仍超空闲显存，自动兜底切最少空间块防 CPU 换页。
+            if 空间分块参数 is not None:
+                print("[H3终极放大] 「空间分块参数」口接入非空间分块输出，已走「🔗 顺序等待」路线（仅等待上游执行完成，不强制空间分块）")
+            # 未连空间分块参数（或作为顺序等待口使用）时，若单段整幅激活仍超空闲显存，自动兜底切最少空间块防 CPU 换页。
             _tdev = comfy.model_management.get_torch_device()
             if getattr(_tdev, "type", "") == "cuda" and max(H, W) > 24:
                 try:
@@ -3220,22 +3254,24 @@ class BanZhang_MMH3_Upscale:
                 except Exception as exc:
                     print(f"[H3跨段接力] ⚠ 微窗桥接跳过（保留锁头结果）：{exc}")
 
-        # 智能音频策略：
-        #   · 检测到外部音频驱动或音频锁噪 → 恒透传一采原音（保护原音色、口型与节奏）；
-        #   · 纯 AI 生成音画 → 自动采纳二采联合精修音频（未开空间分块时 100% 采纳；
-        #     开了空间分块时 50% 保真融合，兼顾清晰度与防多瓦片均值发闷）。
-        has_drv, drv_reason = _detect_audio_driver(潜空间, prompt)
-        if has_drv or out_a is None or tuple(out_a.shape) != tuple(audio.shape):
+        # 音频重绘强度（用户可调）：0.0 = 透传原音，1.0 = 完全采纳重绘音频，(0, 1) = 按比例融合。
+        audio_w = max(0.0, min(1.0, float(音频重绘强度)))
+        if audio_w <= 0.0 or out_a is None or tuple(out_a.shape) != tuple(audio.shape):
             out_a = audio
-            why = drv_reason if has_drv else "重绘音频不可用"
-            print(f"[H3混] 音频自动透传原音（{why}，避免音色漂移与口型失配）")
-        elif n_tiles > 1:
-            out_a = (
-                audio.float().to(out_a.device) * 0.5 + out_a.float() * 0.5
-            ).to(dtype=audio.dtype)
-            print("[H3混] 音频智能精修：纯生成音画 + 空间分块 → 50% 保真融合二采音频")
+            why = "用户设为 0.00（透传原音）" if audio_w <= 0.0 else "重绘音频不可用"
+            print(f"[H3混] 音频透传原音（{why}）")
         else:
-            print("[H3混] 音频智能精修：纯生成音画 → 自动采纳二采联合重绘音频")
+            has_drv, drv_reason = _detect_audio_driver(潜空间, prompt)
+            if has_drv:
+                print(f"[H3混] ⚠ 检测到外部音频驱动（{drv_reason}），当前音频重绘强度={audio_w:.2f}；"
+                      "若出现原音色漂移或口型失配，请将「音频重绘强度」调回 0.0")
+            if audio_w >= 1.0:
+                print("[H3混] 音频重绘强度 1.00 → 完全采纳重绘音频")
+            else:
+                out_a = (
+                    audio.float().to(out_a.device) * (1.0 - audio_w) + out_a.float() * audio_w
+                ).to(dtype=audio.dtype)
+                print(f"[H3混] 音频重绘强度 {audio_w:.2f} → 原音 {(1.0 - audio_w) * 100:.0f}% + 重绘 {audio_w * 100:.0f}% 融合")
         # 输出设备统一：遵循 ComfyUI intermediate_device（默认 CPU）惯例，
         # 避免把放大 4 倍后的整条长视频潜空间硬搬回 GPU 常驻；同时保证 out_v / out_a 同设备。
         out_dev = comfy.model_management.intermediate_device()

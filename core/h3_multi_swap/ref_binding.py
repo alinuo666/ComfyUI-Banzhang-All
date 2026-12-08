@@ -22,7 +22,8 @@ import torch.nn.functional as F
 
 log = logging.getLogger("BanZhangH3RefBinding")
 
-DEFAULT_REF_GAIN = 1.25
+DEFAULT_REF_GAIN = 1.50
+DEFAULT_CROSS_SUPPRESS = 0.85  # 多角色时压制非本角色参考图 85% 注意力权重，阻断跨角色串色/串道具
 CONDITION_KEY = "banzhang_h3_regional_reference"
 _LSE_BACKEND = None  # 运行期懒探测并缓存：'cudnn' | 'flash' | 'efficient' | 'none'
 
@@ -132,26 +133,56 @@ def build_binding_spec(slot_masks: dict, active_subjects: list[int], latent: dic
 def _apply_regional_heads(qh: torch.Tensor, kh: torch.Tensor, vh: torch.Tensor,
                           ref_segs: list[tuple[int, int]],
                           q_indices: list[tuple[int, torch.Tensor]],
-                          log_alpha: float, backend_name: str) -> torch.Tensor:
-    """对一组注意力头 [B, h_chunk, S, D] 原地执行 Flash Partition + LSE 区域参考合并（零额外整张量 clone）。"""
+                          log_alpha: float, backend_name: str,
+                          cross_suppress: float = DEFAULT_CROSS_SUPPRESS) -> torch.Tensor:
+    """对一组注意力头 [B, h_chunk, S, D] 原地执行 Flash Partition + LSE 双向区域参考隔离。
+
+    在角色 k 的像素区域内：
+    1. 将对本角色参考图 <Picture k> 的注意力权重放大 gain 倍（压制法线底色渗漏）；
+    2. 多角色场景下（len(ref_segs) > 1），用精确 LSE 扣减压制其他角色参考图 85% 权重（阻断互串）。
+    """
     out, lse = _call_lse_backend(backend_name, qh, kh, vh)
     multi = len(q_indices) > 1
+    do_suppress = cross_suppress > 0.0 and len(ref_segs) > 1
     for ref_idx, q_idx in q_indices:
         a, b = ref_segs[ref_idx]
         q_sub = qh.index_select(2, q_idx).contiguous()
+        cur_out = out.index_select(2, q_idx)
+        cur_lse = lse.index_select(2, q_idx)
+
+        # 1) 增强本角色参考图注意力
         k_ref = kh[:, :, a:b, :].contiguous()
         v_ref = vh[:, :, a:b, :].contiguous()
         out_k, lse_k = _call_lse_backend(backend_name, q_sub, k_ref, v_ref)
-        del q_sub, k_ref, v_ref
+        del k_ref, v_ref
 
-        base_lse = lse.index_select(2, q_idx)
         log_inc = lse_k + log_alpha
-        w = torch.sigmoid(log_inc - base_lse).unsqueeze(-1).to(out.dtype)
-        merged = out.index_select(2, q_idx) * (1.0 - w) + out_k * w
-        out.index_copy_(2, q_idx, merged)
+        w = torch.sigmoid(log_inc - cur_lse).unsqueeze(-1).to(cur_out.dtype)
+        cur_out = cur_out * (1.0 - w) + out_k * w
+        cur_lse = torch.logaddexp(cur_lse, log_inc)
+        del out_k, lse_k, log_inc, w
+
+        # 2) 多角色双向隔离：精确扣减非本角色参考图分支的 softmax 贡献
+        if do_suppress:
+            for other_idx, (oa, ob) in enumerate(ref_segs):
+                if other_idx == ref_idx or ob <= oa:
+                    continue
+                k_oth = kh[:, :, oa:ob, :].contiguous()
+                v_oth = vh[:, :, oa:ob, :].contiguous()
+                out_o, lse_o = _call_lse_backend(backend_name, q_sub, k_oth, v_oth)
+                del k_oth, v_oth
+
+                # p = beta * Z_other / Z_cur；float32 扣减避免半精度消减误差
+                p = (float(cross_suppress) * torch.exp((lse_o - cur_lse).clamp(max=0.0))).clamp_(0.0, 0.95)
+                inv = 1.0 - p
+                cur_out = ((cur_out.float() - p.unsqueeze(-1) * out_o.float()) / inv.unsqueeze(-1)).to(cur_out.dtype)
+                cur_lse = cur_lse + torch.log(inv)
+                del out_o, lse_o, p, inv
+
+        out.index_copy_(2, q_idx, cur_out)
         if multi:
-            lse.index_copy_(2, q_idx, torch.logaddexp(base_lse, log_inc))
-        del out_k, lse_k, base_lse, log_inc, w, merged
+            lse.index_copy_(2, q_idx, cur_lse)
+        del q_sub, cur_out, cur_lse
     del lse
     return out
 

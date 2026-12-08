@@ -114,17 +114,11 @@ export function installSettings(ui) {
   const inVRef = el("input"); inVRef.type = "number"; inVRef.step = REF_STEP; inVRef.min = REF_MIN; inVRef.max = REF_VIDEO_MAX;
   inVRef.title = "视频参考的最长边（px）：等比缩放到长边不超过该值；比它小的视频原样编码，不放大。";
   const vrefNote = el("div", "gcast-read");
-  const fpsRef = el("input"); fpsRef.type = "number"; fpsRef.step = 1; fpsRef.min = REF_FPS_MIN; fpsRef.max = REF_FPS_MAX;
-  fpsRef.title = "参考视频采样帧率：24=不抽帧；往低调（如 12/8）在时长不变时减少参考帧数、节省显存，但会降低参考锚定精度。";
-  const fpsNote = el("span", "gcast-read");
-  /* 视频参考一行并进「抽帧帧率」：这两项同属视频参考的采样设置，
-     原来单独占一行把卡片撑高、又和上行控件重复了「视频参考」的语义。 */
-  /* 同上：「抽帧帧率」移入高级区。 */
   vrefCtl.append(selVRef.el, inVRef);
 
   /* 绑定必须放在上面所有输入框都声明完之后：const 声明前引用会抛 TDZ
      （Cannot access before initialization），整个面板连带工作流加载一起中止。 */
-  for (const inp of [inW, inH, inLen, inRef, inScale, inVRef, fpsRef]) {
+  for (const inp of [inW, inH, inLen, inRef, inScale, inVRef]) {
     inp.addEventListener("input", () => { autoWidth(inp); });
   }
 
@@ -153,9 +147,25 @@ export function installSettings(ui) {
   const advScaleNote = el("div", "gcast-read");
   const fAdvScale = field("放大重绘", advScaleCtl, advScaleNote);
 
-  const advFpsCtl = el("div", "gcast-ctl");
-  advFpsCtl.append(fpsRef, el("span", "gcap", "fps"), fpsNote);
-  const fAdvFps = field("抽帧", advFpsCtl);
+  /* 参考编码加速（方案 3）：TAEH3 极速参考编码 + 参考视频动态关键帧压缩 */
+  const selRefEnc = makeSelect(ui.node, "参考编码器（TAEH3）");
+  selRefEnc.setOptions([
+    { value: "off", label: "原VAE(默认)" },
+    { value: "video", label: "TAEH3仅视频" },
+    { value: "all", label: "TAEH3全部参考" },
+  ]);
+  selRefEnc.el.title = "参考图/参考视频编码加速：选择 TAEH3 需将 taeh3.safetensors 放入 models/vae_approx/，缺失自动回退原 VAE。";
+  const selRefComp = makeSelect(ui.node, "参考视频动态抽帧");
+  selRefComp.setOptions([
+    { value: "off", label: "动态抽帧:关" },
+    { value: "light", label: "动态抽帧:轻(省30%)" },
+    { value: "balanced", label: "动态抽帧:均(省45%)" },
+    { value: "strong", label: "动态抽帧:强(省60%)" },
+  ]);
+  selRefComp.el.title = "仅作用于参考视频：按帧间运动差分跳过静止帧、保留动作关键帧，严格对齐 17n+5 帧格，省显存并加速去噪。";
+  const advFastCtl = el("div", "gcast-ctl");
+  advFastCtl.append(selRefEnc.el, selRefComp.el);
+  const fAdvFast = field("参考加速", advFastCtl);
 
   /* 原「高级」折叠（details + summary「高级　语义桥 · 放大重绘」）20261020 改为
      **常驻展开并去掉标题行**（用户定）—— 那行对已经熟的用户是纯噪音，还压着
@@ -163,7 +173,7 @@ export function installSettings(ui) {
      要恢复折叠：到 csglide_cast_settings.js.bak_advopen_20261020 找回。 */
   const adv = el("div", "gcast-adv");
   const advBd = el("div", "adv-bd");
-  advBd.append(fAdvScale, fAdvFps);
+  advBd.append(fAdvScale, fAdvFast);
   adv.append(advBd);
 
   /* 「重抽」只剩**钉头 / 钉尾**两个帧数框（20261020 用户定）。
@@ -422,6 +432,6 @@ export function installSettings(ui) {
 
   /* 挂出去：别的块通过 ui.<名> 取。放在最后 —— 等同于原来在这一块
      结束时才声明完，之前的块拿不到，之后的块拿得到。 */
-  Object.assign(ui, { row, field, canvasCtl, selRatio, selSize, inW, inH, canvasNote, lenCtl, inLen, lenNote, lenRange, autoWidth, refCtl, selRef, inRef, inScale, refNote, refLabel, vrefCtl, selVRef, inVRef, vrefNote, vrefLabel, fpsRef, fpsNote, fRef, fVRef, adv, advBd, advScaleNote, inpPinHead, inpPinTail, ctxBar, segSel, fillSegSel, btnUnlinkAll,
+  Object.assign(ui, { row, field, canvasCtl, selRatio, selSize, inW, inH, canvasNote, lenCtl, inLen, lenNote, lenRange, autoWidth, refCtl, selRef, inRef, inScale, refNote, refLabel, vrefCtl, selVRef, inVRef, vrefNote, vrefLabel, selRefEnc, selRefComp, fRef, fVRef, adv, advBd, advScaleNote, inpPinHead, inpPinTail, ctxBar, segSel, fillSegSel, btnUnlinkAll,
     segActs, segActBtns, paintSegActBar, setCard, setHd, setBd, segTitle, flWrap, flHd, flSub, flBd, flGrid, rightCol, studioRow });
 }

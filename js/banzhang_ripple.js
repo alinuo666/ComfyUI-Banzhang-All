@@ -120,6 +120,8 @@ function installRipple(node) {
         info: null, video: "", request: 0, player: null, playing: false, pendingSeek: null,
         thumbs: null, thumbsToken: "", thumbRequest: 0, thumbObjectUrl: "",
         wave: null, waveLoading: false, waveError: "", waveRequest: 0, thumbTimer: 0,
+        infoAbort: null, thumbAbort: null, waveAbort: null,
+        infoSwitchTimer: 0, infoRetryTimer: 0,
         view: { start: 0, frames: 0 }, drag: null, dragPreview: null,
         customMP: false, cropEditing: false, cropRatio: "Original", cropDrag: null,
         panelHeight: 110, renderQueued: false, removed: false,
@@ -260,9 +262,48 @@ function installRipple(node) {
     function innerWidth() { return Math.max(80, (node.size?.[0] || DEFAULT_W) - PANEL_PAD * 2); }
     function trackWidth() { return Math.max(60, (node.size?.[0] || DEFAULT_W) - MARGIN - TRACK_R); }
 
+    function abortSlot(slotKey) {
+        const ctrl = state[slotKey];
+        if (!ctrl) return;
+        state[slotKey] = null;
+        try { ctrl.abort(); } catch (_) {}
+    }
+
+    // 统一在途请求控制：同槽位新请求自动取消旧请求，超时明确报错不再无限卡在「正在读取视频…」。
+    function fetchWithTimeout(url, slotKey, timeoutMs) {
+        abortSlot(slotKey);
+        const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+        if (ctrl) state[slotKey] = ctrl;
+        let timedOut = false;
+        const timer = ctrl ? setTimeout(() => { timedOut = true; try { ctrl.abort(); } catch (_) {} }, timeoutMs) : 0;
+        const opts = ctrl ? { signal: ctrl.signal } : undefined;
+        return api.fetchApi(url, opts)
+            .catch((error) => {
+                if (timedOut) {
+                    const err = new Error(`请求超时（超过 ${Math.round(timeoutMs / 1000)} 秒），ComfyUI 后端无响应，请检查或重启 ComfyUI。`);
+                    err.isTimeout = true;
+                    throw err;
+                }
+                if (ctrl?.signal?.aborted || error?.name === "AbortError") {
+                    const err = new Error("aborted");
+                    err.isAborted = true;
+                    throw err;
+                }
+                throw error;
+            })
+            .finally(() => {
+                if (timer) clearTimeout(timer);
+                if (ctrl && state[slotKey] === ctrl) state[slotKey] = null;
+            });
+    }
+
     // 换素材 / 播放器清空时，把两条「与源片绑定」的数据一起作废：进行中的请求靠
-    // 计数丢弃（不丢弃的话旧素材的响应会画到新素材上），blob 地址要及时释放。
+    // 计数丢弃并主动 abort（释放浏览器连接，避免快速切视频把后端解码堆爆），blob 地址要及时释放。
     function resetSourceVisuals() {
+        abortSlot("thumbAbort");
+        abortSlot("waveAbort");
+        clearTimeout(state.thumbTimer);
+        state.thumbTimer = 0;
         if (state.thumbObjectUrl) URL.revokeObjectURL(state.thumbObjectUrl);
         state.thumbObjectUrl = "";
         state.thumbRequest++;
@@ -294,7 +335,7 @@ function installRipple(node) {
         state.thumbs = slot;
         // 走 fetch 而不是直接给 Image 赋值 src：Image 的 onerror 不给状态码、也读不到
         // 后端那句中文原因，失败时界面只能永远显示「生成中」（本次误判就是这么来的）。
-        api.fetchApi(query)
+        fetchWithTimeout(query, "thumbAbort", 20000)
             .then(async (response) => {
                 if (!response.ok) {
                     let reason = "";
@@ -323,7 +364,7 @@ function installRipple(node) {
                 requestRender();
             })
             .catch((error) => {
-                if (request !== state.thumbRequest || state.removed) return;
+                if (error?.isAborted || request !== state.thumbRequest || state.removed) return;
                 slot.error = String(error?.message || error).slice(0, 90);
                 state.thumbError = slot.error;    // 绑源片：后续换档的新 slot 冲不掉它
                 requestRender();
@@ -342,7 +383,7 @@ function installRipple(node) {
         const request = ++state.waveRequest;
         state.waveLoading = true;
         state.waveError = "";
-        api.fetchApi(`/banzhang/ripple/wave?video=${encodeURIComponent(video)}&buckets=${WAVE_BUCKETS}&v=${encodeURIComponent(token)}`)
+        fetchWithTimeout(`/banzhang/ripple/wave?video=${encodeURIComponent(video)}&buckets=${WAVE_BUCKETS}&v=${encodeURIComponent(token)}`, "waveAbort", 20000)
             .then((response) => response.json().then((data) => ({ ok: response.ok, data })).catch(() => ({ ok: false, data: { error: `后端返回 HTTP ${response.status}，且不是 JSON。` } })))
             .then(({ ok, data }) => {
                 state.waveLoading = false;      // 一律先复位：以前这条 return 前不复位，
@@ -357,9 +398,9 @@ function installRipple(node) {
             })
             .catch((error) => {
                 state.waveLoading = false;
-                if (request !== state.waveRequest || state.removed) return;
+                if (error?.isAborted || request !== state.waveRequest || state.removed) return;
                 state.wave = null;
-                state.waveError = `连不上 ComfyUI 后端：${error?.message || error}`.slice(0, 90);
+                state.waveError = (error?.isTimeout ? error.message : `连不上 ComfyUI 后端：${error?.message || error}`).slice(0, 90);
                 requestRender();
             });
     }
@@ -687,6 +728,11 @@ function installRipple(node) {
     // ── 源片信息：换素材 / 恢复时取，绝不在 draw 里发请求 ─────────────────
     function fetchInfo(video, attempt = 0) {
         if (state.removed) return;
+        clearTimeout(state.infoSwitchTimer);
+        state.infoSwitchTimer = 0;
+        clearTimeout(state.infoRetryTimer);
+        state.infoRetryTimer = 0;
+        abortSlot("infoAbort");
         const request = ++state.request;
         state.video = video;
         state.info = null;
@@ -694,13 +740,22 @@ function installRipple(node) {
         state.view = { start: 0, frames: 0 };
         requestRender();
         if (!video) return;
-        api.fetchApi(`/banzhang/ripple/info?video=${encodeURIComponent(video)}`)
-            .then(async (response) => ({ ok: response.ok, data: await response.json().catch(() => ({})) }))
-            .catch(() => ({ ok: false, data: { error: "连不上 ComfyUI 后端。" } }))
-            .then(({ ok, data }) => {
-                if (request !== state.request || state.removed) return;
-                if (!ok && attempt < 8) {
-                    setTimeout(() => { if (request === state.request) fetchInfo(video, attempt + 1); }, 300 * (attempt + 1));
+        fetchWithTimeout(`/banzhang/ripple/info?video=${encodeURIComponent(video)}`, "infoAbort", 12000)
+            .then(async (response) => ({ ok: response.ok, aborted: false, timeout: false, data: await response.json().catch(() => ({})) }))
+            .catch((error) => ({
+                ok: false,
+                aborted: Boolean(error?.isAborted),
+                timeout: Boolean(error?.isTimeout),
+                data: { error: error?.isTimeout ? error.message : "连不上 ComfyUI 后端。" },
+            }))
+            .then(({ ok, aborted, timeout, data }) => {
+                if (aborted || request !== state.request || state.removed) return;
+                const maxRetry = timeout ? 0 : 3;
+                if (!ok && attempt < maxRetry) {
+                    state.infoRetryTimer = setTimeout(() => {
+                        state.infoRetryTimer = 0;
+                        if (request === state.request && !state.removed) fetchInfo(video, attempt + 1);
+                    }, 300 * (attempt + 1));
                     return;
                 }
                 state.info = ok ? data : { error: data.error || "读不出这个视频。" };
@@ -714,6 +769,27 @@ function installRipple(node) {
                 findExisting();
                 updateCropOverlay();
             });
+    }
+
+    // 连续点击 ◀ ▶ 快翻视频时短防抖：立刻中止旧请求并刷新「读取中」，停手 150ms 后才向后端发解码。
+    function scheduleFetchInfo(video) {
+        if (state.removed) return;
+        clearTimeout(state.infoSwitchTimer);
+        state.infoSwitchTimer = 0;
+        clearTimeout(state.infoRetryTimer);
+        state.infoRetryTimer = 0;
+        abortSlot("infoAbort");
+        const request = ++state.request;
+        state.video = video;
+        state.info = null;
+        resetSourceVisuals();
+        state.view = { start: 0, frames: 0 };
+        requestRender();
+        if (!video) return;
+        state.infoSwitchTimer = setTimeout(() => {
+            state.infoSwitchTimer = 0;
+            if (request === state.request && !state.removed) fetchInfo(video);
+        }, 150);
     }
 
     function restoreView() {
@@ -1424,7 +1500,10 @@ function installRipple(node) {
     const onRemoved = node.onRemoved;
     node.onRemoved = function () {
         state.removed = true;
-        resetSourceVisuals();          // 释放 blob 地址，别让删掉的节点漏一张图在内存里
+        clearTimeout(state.infoSwitchTimer);
+        clearTimeout(state.infoRetryTimer);
+        abortSlot("infoAbort");
+        resetSourceVisuals();          // 释放 blob 地址并中止在途请求，别让删掉的节点漏资源
         window.removeEventListener("keydown", onKey, true);
         state.offWheel?.();
         clearTimeout(state.thumbTimer);
@@ -1484,7 +1563,7 @@ function installRipple(node) {
     const videoCallback = videoWidget?.callback;
     if (videoWidget) videoWidget.callback = function () {
         const result = videoCallback?.apply(this, arguments);
-        fetchInfo(this.value);
+        scheduleFetchInfo(this.value);
         return result;
     };
 
@@ -1553,6 +1632,15 @@ function installMessages(node) {
     const onExecuted = node.onExecuted;
     node.onExecuted = function (message) {
         state.lines = Array.isArray(message?.text) ? message.text.map(String) : [];
+        if (Array.isArray(message?.reset_slicer) && message.reset_slicer.length) {
+            const sid = message.reset_slicer[0];
+            const slicer = node.graph?.getNodeById?.(Number(sid)) ?? node.graph?.getNodeById?.(sid);
+            const idxW = slicer ? widgetOf(slicer, "🎯 当前段落") : null;
+            if (idxW && Number(idxW.value) !== 1) {
+                setValue(slicer, idxW.name, 1);
+                slicer.setDirtyCanvas?.(true, true);
+            }
+        }
         node.setSize?.([node.size[0], node.computeSize()[1]]);
         node.wnRipple?.applyHeight?.();
         node.setDirtyCanvas?.(true, true);

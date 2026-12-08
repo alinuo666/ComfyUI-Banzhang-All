@@ -389,6 +389,22 @@ function install() {
           const curShot = (proj && proj.idx >= 0 && proj.idx < shots.length) ? shots[proj.idx] : null;
           const clip = (curShot && curShot.clip) ? String(curShot.clip) : String(chain.clip || "");
           const projName = String((proj && proj.name) || chain.name || "");
+          /* 提交前核对媒体架段身份：同一段临时键升级自动认领，真停在别段则明确告警。 */
+          try {
+            const rn = projectStore.nodesOf(node).rack;
+            const mst = rn && rn.gmr && rn.gmr.st;
+            if (mst && !mst.shared && mst.cur && clip && String(mst.cur) !== clip) {
+              const sid = curShot && curShot.id ? String(curShot.id) : "";
+              if (sid && (String(mst.cur) === sid || String(mst.cur) === "__new__" + sid)) {
+                rn.gmr.claimSegRack?.(mst.cur, clip);
+              } else {
+                console.warn("[联动] 媒体架当前停在别的段 (" + mst.cur + ")，与本次提交段 (" + clip + ") 不一致");
+                node.h3ui.lanesFlash?.("媒体架停在别的段（" + mst.cur + "），本次仍按当前段记忆提交；请点一下时间轴当前段同步媒体架");
+              }
+            }
+          } catch (_) {}
+          /* 与批跑 queueOnce 同口径：提交前先将导演台当前面板状态收口进段快照。 */
+          try { if (typeof node.h3ui.stash === "function") node.h3ui.stash(); } catch (_) {}
           /* 等三节点在途落库，保证提交那一刻前端缓存 = 后端 */
           await projectStore.flushWrites(projName);
           await flushSegWrites(projName, clip);
@@ -407,12 +423,12 @@ function install() {
           }
           let msg = "";
           try {
-            /* 单段画布运行与批量运行同口径：编译前先 primeDesk 确保文案台落库/兜底就绪 */
-            if (typeof promptBuild.primeDesk === "function") {
-              await promptBuild.primeDesk(node, clip);
-            }
+            /* 单段画布运行与批量运行同口径：编译前先 primeDesk 确保文案台落库/兜底就绪，并透传给 apply */
+            const primed = (typeof promptBuild.primeDesk === "function")
+              ? await promptBuild.primeDesk(node, clip)
+              : null;
             /* 编译：三个 *_data 整块换成本段数据（与「全部渲染」同一份函数） */
-            const built = promptBuild.apply(workflow, node, clip);
+            const built = promptBuild.apply(workflow, node, clip, primed);
             console.log("[编译] " + lineOf(built.receipt));
             noteCompile(built.receipt, node.h3ui);
             msg = "画布运行已编译到段 " + (clip || "(未登记)")

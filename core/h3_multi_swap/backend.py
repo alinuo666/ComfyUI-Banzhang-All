@@ -6,7 +6,7 @@
 - 引导合成：Preprocessor Map 红/蓝/绿法线混合引导、DWPose 骨骼+面部绘制、单人原视频直出引导
 """
 
-from collections import OrderedDict
+from collections import OrderedDict, deque
 import json
 import math
 import re
@@ -479,17 +479,69 @@ def _pick_person(people, mask, W, H, min_inside=0.5, min_diag=0.3, exclude=()):
     return best
 
 
-def _draw_pose(person, color, W, H):
+def _parse_pose_height_scales(spec) -> dict[int, float]:
+    """解析 3 角色独立身高比例（支持 dict {'1': 0.55} 或字符串 '0.55, 1.0, 1.0'），范围 [0.35, 1.20]。"""
+    scales = {1: 1.0, 2: 1.0, 3: 1.0}
+    if not spec:
+        return scales
+    if isinstance(spec, dict):
+        for k in (1, 2, 3):
+            raw_v = spec.get(k, spec.get(str(k)))
+            if raw_v is None:
+                continue
+            try:
+                val = float(raw_v)
+                if math.isfinite(val):
+                    scales[k] = max(0.35, min(1.20, val))
+            except (TypeError, ValueError):
+                pass
+        return scales
+    if isinstance(spec, str):
+        raw = spec.replace("，", ",").replace("；", ",").replace(";", ",")
+        parts = [p.strip() for p in raw.replace(",", " ").split() if p.strip()]
+        for idx, tok in enumerate(parts[:3], 1):
+            try:
+                val = float(tok)
+                if math.isfinite(val):
+                    scales[idx] = max(0.35, min(1.20, val))
+            except ValueError:
+                pass
+    return scales
+
+
+def _scale_pose_pts(pts, cx: float, foot_y: float, sx: float, sy: float, W: int, H: int):
+    out = []
+    for q in pts:
+        if not q:
+            out.append(None)
+        else:
+            nx = max(0.0, min(float(W - 1), cx + (q[0] - cx) * sx))
+            ny = max(0.0, min(float(H - 1), foot_y - (foot_y - q[1]) * sy))
+            out.append((nx, ny))
+    return out
+
+
+def _draw_pose_and_head_top(person, color, W, H, height_scale: float = 1.0):
     """The skeleton (body + hands) and a face whose mouth opening and eyes are FILLED areas, so speech and blinks survive
-    the video VAE; line widths scale with the person's size. Returns an [H, W, 3] uint8 RGB canvas and its drawn mask."""
+    the video VAE; line widths scale with the person's size. Supports foot-anchored height_scale for short/animal refs."""
     canvas = np.zeros((H, W, 3), np.uint8)
     col = color
     body = _pts(person.get("pose_keypoints_2d"), W, H)
     face = _pts(person.get("face_keypoints_2d"), W, H)
     allp = [q for q in body + face if q]
     if not allp:
-        return canvas
+        return canvas, None
     xs, ys = [q[0] for q in allp], [q[1] for q in allp]
+    do_scale = abs(float(height_scale) - 1.0) > 0.01
+    if do_scale:
+        cx = 0.5 * (min(xs) + max(xs))
+        foot_y = max(ys)
+        sy = max(0.35, min(1.20, float(height_scale)))
+        sx = min(1.15, sy * 1.15) if sy < 1.0 else sy
+        body = _scale_pose_pts(body, cx, foot_y, sx, sy, W, H)
+        face = _scale_pose_pts(face, cx, foot_y, sx, sy, W, H)
+        allp = [q for q in body + face if q]
+        xs, ys = [q[0] for q in allp], [q[1] for q in allp]
     size = max(max(xs) - min(xs), max(ys) - min(ys), 16.0)
     lw = max(2, int(size * 0.025))
     has_face = len(face) >= 68 and sum(1 for q in face[:68] if q) > 40
@@ -527,6 +579,8 @@ def _draw_pose(person, color, W, H):
             cv2.line(canvas, tuple(map(int, body[1])), tuple(map(int, chin)), col, max(1, lw // 2), cv2.LINE_AA)
     for key in ("hand_left_keypoints_2d", "hand_right_keypoints_2d"):
         hand = _pts(person.get(key), W, H)
+        if do_scale:
+            hand = _scale_pose_pts(hand, cx, foot_y, sx, sy, W, H)
         hp = [q for q in hand if q]
         if len(hp) < 12:                                   # a hand is drawn only when most of it was found
             continue
@@ -562,11 +616,108 @@ def _draw_pose(person, color, W, H):
         for q in face[68:70]:
             if q:
                 cv2.circle(canvas, tuple(map(int, q)), max(1, fw // 2), (20, 20, 20), -1, cv2.LINE_AA)
-    return canvas
+    head_points = fq if has_face else [q for k, q in enumerate(body) if k in head and q]
+    stroke = fw if has_face else lw
+    head_top = max(0, int(min(q[1] for q in head_points)) - stroke - 2) if head_points else None
+    return canvas, head_top
+
+def _pose_erase_mask(mask, kernel):
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    region = np.zeros_like(mask)
+    cv2.fillPoly(region, contours, 1)
+    return cv2.dilate(region, kernel) > 0
 
 
+def _pose_mask_tiles(mask, step):
+    """用原画坐标划分方块，只处理遮罩包围盒内的格子。"""
+    h, w = mask.shape
+    x, y, width, height = cv2.boundingRect(mask.astype(np.uint8))
+    x0, y0 = x // step * step, y // step * step
+    x1 = (x + width + step - 1) // step * step
+    y1 = (y + height + step - 1) // step * step
+    cropped = mask[y0:y1, x0:x1]
+    ch, cw = cropped.shape
+    padded = np.zeros((y1 - y0, x1 - x0), dtype=bool)
+    padded[:ch, :cw] = cropped
+    cells = padded.reshape((y1 - y0) // step, step, (x1 - x0) // step, step).any(axis=(1, 3))
+    return (slice(y0, min(h, y1)), slice(x0, min(w, x1))), cells.repeat(step, 0).repeat(step, 1)[:ch, :cw]
 
-def _compose_pose_guide(video, pose_keypoints, slot_masks, tracked_pose=None):
+
+def _pose_head_neck_span(erased, person, head_top):
+    """在原肩宽内找仍露在新头顶以上的旧头颈。"""
+    h, w = erased.shape
+    body = _pts(person.get("pose_keypoints_2d"), w, h)
+    if len(body) <= 5 or not body[2] or not body[5]:
+        return
+    shoulder_a, shoulder_b = body[2], body[5]
+    neck_y = body[1][1] if body[1] else h
+    bottom = min(int(min(neck_y, shoulder_a[1], shoulder_b[1])), head_top, h)
+    left = max(0, math.ceil(min(shoulder_a[0], shoulder_b[0])))
+    right = min(w, math.floor(max(shoulder_a[0], shoulder_b[0])) + 1)
+    if bottom <= 0 or right <= left:
+        return
+    ys, xs = np.nonzero(erased[:bottom, left:right])
+    if not ys.size:
+        return
+    return int(ys.min()), bottom, left, right, left + int(xs.min()), left + int(xs.max()) + 1
+
+
+def _pose_head_neck_box(span, edge_step, head_step):
+    top, bottom, left, right, head_left, head_right = span
+    top = top // edge_step * edge_step
+    # 粗块以旧头颈为中心，避免画布固定网格把相邻物体整格吞掉。
+    width = (head_right - head_left + head_step - 1) // head_step * head_step
+    x0 = (head_left + head_right - width) // 2
+    return slice(top, bottom), slice(max(left, x0), min(right, x0 + width))
+
+
+def _pose_block_sizes(binary, present, people, kernel, height_scale):
+    """按角色跨帧抽样，衡量候选块新增的背景面积。"""
+    frames = np.flatnonzero(present)
+    indices = np.linspace(0, len(frames) - 1, min(8, len(frames)), dtype=int)
+    samples = [(int(i), _pose_erase_mask(binary[i], kernel)) for i in frames[indices]]
+    edge_step = 4
+    for step in (16, 8):
+        fits = []
+        for _, erased in samples:
+            area = int(erased.sum())
+            _, tiles = _pose_mask_tiles(erased, step)
+            # 粗档只在镜头的抽样帧上都满足背景面积预算时使用。
+            fits.append((int(tiles.sum()) - area) * 8 <= area)
+        if fits and all(fits):
+            edge_step = step
+            break
+
+    head_samples = []
+    if height_scale < 0.99:
+        h, w = binary.shape[1:]
+        for i, erased in samples:
+            person = people[i]
+            if person is None:
+                continue
+            _, head_top = _draw_pose_and_head_top(person, (255, 0, 0), w, h, height_scale)
+            if head_top is not None:
+                span = _pose_head_neck_span(erased, person, head_top)
+                if span:
+                    head_samples.append((span, erased))
+    if not head_samples:
+        return edge_step, edge_step
+
+    # 优先限制旧头颈宽度内的粗块数量，再选新增背景面积最少的档。
+    head_width = np.median([span[5] - span[4] for span, _ in head_samples])
+    candidates = [step for step in (8, 16, 24, 32) if step >= edge_step and step * 4 >= head_width]
+    costs = {}
+    for step in candidates or [32]:
+        cost = 0
+        for span, erased in head_samples:
+            patch = erased[_pose_head_neck_box(span, edge_step, step)]
+            cost += patch.size - int(patch.sum())
+        costs[step] = cost
+    return edge_step, min(costs, key=costs.get)
+
+
+def _compose_pose_guide(video, pose_keypoints, slot_masks, tracked_pose=None,
+                        pose_height_scales="1.0, 1.0, 1.0"):
     n, h, w, _ = video.shape
     video_cpu = video.detach().cpu()
     guide = torch.empty((n, h, w, 3), dtype=torch.float32)
@@ -574,24 +725,23 @@ def _compose_pose_guide(video, pose_keypoints, slot_masks, tracked_pose=None):
         guide[i] = _as_float01(video_cpu[i])
     union = np.zeros((n, h, w), dtype=bool)
     used = [[] for _ in range(n)]
+    parsed_scales = _parse_pose_height_scales(pose_height_scales)
+    slot_scales = {}
     matches = {}
     tight_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
     relaxed_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (19, 19))
 
     for slot, masks in sorted(slot_masks.items()):
+        sc = parsed_scales.get(slot, 1.0)
+        slot_scales[slot] = sc
         binary = (masks > 0.5).astype(np.uint8)
         radius = max(3, int(math.sqrt(float(binary.sum(axis=(1, 2)).mean()) + 1) * 0.08))
         gray_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * radius + 1,) * 2)
         people = [None] * n
-        present = []
+        present = binary.any(axis=(1, 2))
         for i, mask in enumerate(binary):
-            if not mask.any():
+            if not present[i]:
                 continue
-            present.append(i)
-            contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-            region = np.zeros_like(mask)
-            cv2.fillPoly(region, contours, 1)
-            union[i] |= cv2.dilate(region, gray_kernel) > 0
             if tracked_pose is not None:
                 people[i] = tracked_pose[slot][i]
                 continue
@@ -604,25 +754,186 @@ def _compose_pose_guide(video, pose_keypoints, slot_masks, tracked_pose=None):
             if person is not None:
                 people[i] = person
                 used[i].append(person)
-        matches[slot] = (present, people)
+        edge_step, head_step = _pose_block_sizes(binary, present, people, gray_kernel, sc)
+        matches[slot] = (binary, present, people, gray_kernel, edge_step, head_step)
+        if present.any():
+            print(f"[H3 多角色替换] 角色{slot}方块边缘 {edge_step}px，旧头颈 {head_step}px")
 
-    guide[torch.from_numpy(union)] = 0.5
-    for slot, (present, people) in matches.items():
-        for i in present:
-            person = people[i]
+    if any(abs(sc - 1.0) > 0.01 for sc in slot_scales.values()):
+        parts = [f"角色{s}={sc:.2f}x" for s, sc in slot_scales.items()]
+        print(f"[H3 多角色替换] 骨骼引导脚底对齐身高比例：{', '.join(parts)}")
+
+    for i in range(n):
+        overlays = []
+        for slot, (binary, present, people, gray_kernel, edge_step, head_step) in matches.items():
+            if not present[i]:
+                continue
+            erased = _pose_erase_mask(binary[i], gray_kernel)
+            tile_region, tiles = _pose_mask_tiles(erased, edge_step)
+            union[i][tile_region] |= tiles
+            h_scale = slot_scales[slot]
+            current_person = person = people[i]
             if person is None:
                 person = next((people[j] for j in (i - 1, i + 1, i - 2, i + 2)
                                if 0 <= j < n and people[j] is not None), None)
             if person is not None:
-                canvas = torch.from_numpy(_draw_pose(person, SUBJECT_RGB[slot], w, h))
-                drawn = canvas.amax(dim=-1) > 0
-                guide[i][drawn] = canvas[drawn].float() / 255
-    return guide, torch.from_numpy(union.astype(np.float32))
+                canvas, head_top = _draw_pose_and_head_top(person, SUBJECT_RGB[slot], w, h, height_scale=h_scale)
+                drawn = np.any(canvas, axis=2)
+                # 邻帧骨架可维持显示连续性，不能据此扩大当前帧遮罩。
+                if h_scale < 0.99 and current_person is not None and head_top is not None:
+                    span = _pose_head_neck_span(erased, current_person, head_top)
+                    if span:
+                        union[i][_pose_head_neck_box(span, edge_step, head_step)] = True
+                overlays.append((canvas[drawn], torch.from_numpy(drawn)))
+        guide[i][torch.from_numpy(union[i])] = 0.5
+        for pixels, drawn in overlays:
+            guide[i][drawn] = torch.from_numpy(pixels).float() / 255
+    return guide, torch.from_numpy(union.astype(np.float32)), slot_scales
+
+
+def _track_ranges(flags):
+    edges = np.flatnonzero(np.diff(np.r_[False, flags, False]))
+    return [(int(first), int(last) - 1) for first, last in edges.reshape(-1, 2)]
+
+
+def _track_mask_overlap(first, second):
+    common = np.count_nonzero(first & second)
+    return common / max(1, min(np.count_nonzero(first), np.count_nonzero(second)))
+
+
+def _track_risks(tracks, seeds):
+    """先用小图检查掉线、轮廓突变和槽位之间的异常重叠。"""
+    risks, thumbs = {}, {}
+    for slot, masks in tracks.items():
+        n, h, w = masks.shape
+        scale = min(1, 192 / max(h, w))
+        size = (max(1, round(w * scale)), max(1, round(h * scale)))
+        small = np.stack([cv2.resize(mask, size, interpolation=cv2.INTER_AREA) > 0.25 for mask in masks])
+        thumbs[slot] = small
+        risk = np.zeros(n, dtype=bool)
+        expected = deque(maxlen=8)
+        previous = None
+        anchors = {frame for frame, _ in seeds.get(str(slot), ())}
+        for i, mask in enumerate(small):
+            if i in anchors:
+                expected.clear()
+                previous = None
+            area = np.count_nonzero(mask)
+            if not area:
+                risk[i] = True
+                continue
+            x, y, width, height = cv2.boundingRect(mask.view(np.uint8))
+            center = np.array([x + width / 2, y + height / 2])
+            if previous is not None:
+                old_center, old_width, old_height, old_mask = previous
+                jump = np.linalg.norm(center - old_center) > 0.55 * np.hypot(old_width, old_height)
+                risk[i] = jump and _track_mask_overlap(mask, old_mask) < 0.15
+            if expected:
+                ratio = area / np.median(expected)
+                risk[i] |= ratio < 0.55 or ratio > 2.5
+            if not risk[i]:
+                expected.append(area)
+                previous = (center, width, height, mask)
+        risks[slot] = risk
+    for i, left in enumerate(thumbs):
+        for right in list(thumbs)[i + 1:]:
+            for frame, (a, b) in enumerate(zip(thumbs[left], thumbs[right])):
+                if _track_mask_overlap(a, b) > 0.55:
+                    risks[left][frame] = risks[right][frame] = True
+    return risks
+
+
+def _track_search_plan(tracks, risks, seeds):
+    searches = {}
+    for slot, flags in risks.items():
+        task = {}
+        trusted = dict(seeds.get(str(slot), ()))
+        for first, last in _track_ranges(flags):
+            start, end = max(0, first - 2), min(len(flags) - 1, last + 2)
+            choices = dict(trusted)
+            if first and not flags[first - 1]:
+                choices.setdefault(first - 1, tracks[slot][first - 1] > 0.5)
+            if not choices:
+                continue
+            count = min(8, max(3, (end - start) // 8 + 2), end - start + 1)
+            for frame in np.linspace(start, end, count, dtype=int):
+                frame = int(frame)
+                if frame in trusted:
+                    continue
+                anchor = min(choices, key=lambda i: abs(frame - i))
+                task[frame] = (anchor, choices[anchor])
+        if task:
+            searches[slot] = task
+    return searches
+
+
+def _retrack_interval(video, track_multi, anchors, wanted):
+    """两个独立种子一致的帧才采纳传播结果。"""
+    updated = {i: mask for i, mask in anchors.items() if wanted[i]}
+    indices = sorted(anchors)
+    for left, right in zip(indices, indices[1:]):
+        frames = np.flatnonzero(wanted[left + 1:right]) + left + 1
+        if not frames.size:
+            continue
+        clip = video[left:right + 1]
+        forward = track_multi(clip, [anchors[left]])[0]
+        reverse = track_multi(torch.flip(clip, dims=[0]), [anchors[right]])[0]
+        for frame in frames:
+            fwd = forward[frame - left] > 0.5
+            rev = reverse[right - frame] > 0.5
+            if _mask_overlap_ratio(fwd, rev)[0] >= 0.45:
+                updated[int(frame)] = fwd if frame - left <= right - frame else rev
+    return updated
+
+
+def _repair_character_tracks(video, tracks, seeds, track_multi, detect_candidates):
+    risks = _track_risks(tracks, seeds)
+    for slot, flags in risks.items():
+        for frame, _ in seeds.get(str(slot), ()):
+            flags[frame] = False
+    searches = _track_search_plan(tracks, risks, seeds)
+    if not searches:
+        return risks, {}
+    frames = sorted({i for task in searches.values() for i in task})
+    if len(frames) > 24:
+        frames = [frames[i] for i in np.linspace(0, len(frames) - 1, 24, dtype=int)]
+    candidates = {i: detect_candidates(i) for i in frames}
+    reserved = {i: {slot: masks[i] > 0.5 for slot, masks in tracks.items() if not risks[slot][i]}
+                for i in frames}
+    matches = reentry.match_track_anchors(video, candidates, {
+        slot: seeds[str(slot)] for slot in tracks
+    }, searches, reserved, _track_mask_overlap)
+    proposals = {}
+    for slot, automatic in matches.items():
+        manual = dict(seeds[str(slot)])
+        for first, last in _track_ranges(risks[slot]):
+            anchors = {i: mask > 0.5 for i, mask in automatic.items() if first - 2 <= i <= last + 2}
+            if not anchors:
+                continue
+            anchors.update({i: mask > 0.5 for i, mask in manual.items() if first - 2 <= i <= last + 2})
+            wanted = np.zeros_like(risks[slot])
+            wanted[first:last + 1] = True
+            for frame, mask in _retrack_interval(video, track_multi, anchors, wanted).items():
+                proposals.setdefault(frame, {})[slot] = mask
+
+    accepted = {}
+    for frame, updates in proposals.items():
+        for slot, mask in updates.items():
+            other_masks = [other for s, other in updates.items() if s != slot]
+            other_masks.extend(track[frame] > 0.5 for s, track in tracks.items()
+                               if s != slot and s not in updates and not risks[s][frame])
+            if any(_track_mask_overlap(mask, other) > 0.60 for other in other_masks):
+                continue
+            tracks[slot][frame] = mask
+            risks[slot][frame] = False
+            accepted[slot] = accepted.get(slot, 0) + 1
+    return risks, accepted
 
 
 def pick(video, sam_model, sam_clip, state, mode, detect, threshold, strip_frames,
          normals, pose, convention, slots, uid, detect_prompt="person", pose_checkpoint=None,
-         inherited=None, overlap=None, reentry_bank=None, min_expected=1):
+         inherited=None, overlap=None, reentry_bank=None, min_expected=1,
+         pose_height_scales="1.0, 1.0, 1.0"):
     """自研 SAM3 关键帧检测、逐帧追踪与红/蓝/绿引导视频合成（零 BFSNodes 依赖）。"""
     from comfy import model_management
     from comfy_extras.nodes_sam3 import SAM3_TrackToMask, SAM3_VideoTrack
@@ -636,6 +947,7 @@ def pick(video, sam_model, sam_clip, state, mode, detect, threshold, strip_frame
     panel_frames = []
     # 保存每个关键帧的 {oid: mask_np}，供追踪阶段按用户绑定提取初始遮罩
     kf_masks = {}
+    sam_cond = None
 
     # 分镜续段已通过 ShotOverlap 继承全部目标且无手动关键帧绑定时，无需重跑 16 帧 SAM3_Detect
     user_frames_map = state.get("frames") or {}
@@ -785,26 +1097,34 @@ def pick(video, sam_model, sam_clip, state, mode, detect, threshold, strip_frame
         for (key, _), fwd_m in zip(items, fwd_masks):
             tracked_results[key][anchor:end] = fwd_m
 
-    slot_masks = {}
-    lost_ranges = []
-    for s in active_subjects:
-        tracked = tracked_results[s]
-        slot_masks[s] = tracked
-        # 统计丢失区间（供前端提示）
-        in_loss, start_l = False, 0
-        for i in range(n):
-            empty = tracked[i].max() < 0.25
-            if empty and not in_loss:
-                in_loss, start_l = True, i
-            elif not empty and in_loss:
-                lost_ranges.append({"subject": str(s), "start": start_l, "end": i - 1})
-                in_loss = False
-        if in_loss:
-            lost_ranges.append({"subject": str(s), "start": start_l, "end": n - 1})
+    def detect_repair_candidates(frame):
+        nonlocal sam_cond
+        model_management.throw_exception_if_processing_interrupted()
+        if frame in kf_masks:
+            return {oid: mask for oid, mask in kf_masks[frame].items() if oid.startswith("p") and oid[1:].isdigit()}
+        if sam_cond is None:
+            sam_cond = _encode_sam3_text(sam_clip, target_text)
+        objects = _detect_frame_objects(
+            sam_model, sam_cond, _as_float01(video[frame:frame + 1]), threshold, [], h, w,
+        )
+        return {obj["id"]: obj["mask_np"] for obj in objects}
+
+    slot_masks = {slot: tracked_results[slot] for slot in active_subjects}
+    risks, repaired = _repair_character_tracks(video, slot_masks, slot_seeds, track_multi, detect_repair_candidates)
+    lost_ranges = [{"subject": str(slot), "start": first, "end": last}
+                   for slot, flags in risks.items() for first, last in _track_ranges(flags)]
+    if repaired or lost_ranges:
+        print(f"[H3 多角色替换] 追踪区间复核：角色校正帧数 {repaired}，待补绑区间 {len(lost_ranges)}")
 
     lock_mask = tracked_results.get("lock") if lock_seeds else None
     if overlap:
-        outgoing = {str(slot): mask for slot, mask in slot_masks.items()}
+        # 可疑帧可以留在当前预览核对，不能做续段身份种子。
+        empty_frame = np.zeros((h, w), dtype=bool)
+        outgoing = {
+            str(slot): {i: mask[i] if not risks[slot][i] else empty_frame
+                        for i in range(n)} if risks[slot].any() else mask
+            for slot, mask in slot_masks.items()
+        }
         if lock_mask is not None:
             outgoing["lock"] = lock_mask
         overlap.save(video, outgoing)
@@ -818,6 +1138,8 @@ def pick(video, sam_model, sam_clip, state, mode, detect, threshold, strip_frame
                     if crop is not None:
                         examples.append(crop)
                     for nearby in [f for f in indices if anchor < f <= anchor + 24][:2]:
+                        if risks[int(slot)][nearby]:
+                            continue
                         crop = reentry.crop_person(video[nearby], outgoing[slot][nearby] > 0.5)
                         if crop is not None:
                             examples.append(crop)
@@ -838,6 +1160,7 @@ def pick(video, sam_model, sam_clip, state, mode, detect, threshold, strip_frame
     model_management.unload_model_and_clones(sam_model, unload_additional_models=False)
     model_management.unload_model_and_clones(sam_clip.patcher, unload_additional_models=False)
 
+    pose_height_scales_map = {}
     if mode == "法线引导":
         guide_video, union_mask = _compose_normal_guide(video, normals, slot_masks, lock_mask, convention)
     else:
@@ -847,19 +1170,23 @@ def pick(video, sam_model, sam_clip, state, mode, detect, threshold, strip_frame
                 video, slot_masks, pose_checkpoint, model_management.get_torch_device(),
                 model_management.throw_exception_if_processing_interrupted,
             )
-        guide_video, union_mask = _compose_pose_guide(video, pose, slot_masks, tracked_pose)
+        guide_video, union_mask, pose_height_scales_map = _compose_pose_guide(
+            video, pose, slot_masks, tracked_pose, pose_height_scales=pose_height_scales,
+        )
 
     report = {
         "mode": mode,
         "engine": "native_sam3",
         "active_subjects": active_subjects,
         "lost": lost_ranges,
+        "track_recovery": {str(slot): count for slot, count in repaired.items()},
         "cuts": [],
     }
     if recovered:
         report["reentry"] = {slot: seeds[0][0] for slot, seeds in recovered.items()}
     if mode == "骨骼引导":
         report["pose_source"] = pose_checkpoint.name if pose_checkpoint else pose_roi.EXTERNAL_POSE
+        report["pose_height_scales"] = {str(k): round(float(v), 3) for k, v in pose_height_scales_map.items()}
         if pose_checkpoint:
             report["pose_provider"] = "CUDAExecutionProvider"
     return (union_mask, guide_video, guide_video, json.dumps(report, ensure_ascii=False), guide_video, guide_video, slot_masks), panel, report
@@ -892,7 +1219,8 @@ def _lock_audio_stream(latent, audio_vae, driver_audio):
 
 
 def encode(clip, vae, guide, mode, refs, n, h, w, audio_vae=None, driver_audio=None, custom_prompt="",
-           ref_image_size="match", slot_masks=None, active_subjects=None):
+           ref_image_size="match", slot_masks=None, active_subjects=None, ref_encode_mode="TAEH3引导加速",
+           prev_tail=None, prev_seg_index=None):
     """使用 ComfyUI 原生 MiniMaxH3ReferenceToVideo + MiniMaxH3AddGuide 构建条件（零 BFSNodes 依赖）。
     - 当 custom_prompt 非空时，允许不提供参考图，直接按提示词替换物品/角色；
     - 音频驱动写入采样声音流并锁噪；
@@ -916,12 +1244,29 @@ def encode(clip, vae, guide, mode, refs, n, h, w, audio_vae=None, driver_audio=N
         prompt_text = _pose_caption(len(valid_refs))
 
     ref_size = "max" if str(ref_image_size) == "max" else "match"
+    # 一镜到底同镜头续接：将引导视频前 ov 帧替换为上段已生成成片尾帧，告知模型前几帧的真实外观与光影
+    tail_ov = 0
+    if prev_tail is not None and guide is not None and int(prev_tail.shape[0]) > 0:
+        tail_ov = min(int(prev_tail.shape[0]), int(guide.shape[0]))
+        if tail_ov > 0:
+            guide = guide.clone()
+            tail_src = prev_tail[:tail_ov].to(device=guide.device)
+            if guide.dtype == torch.uint8:
+                guide[:tail_ov] = tail_src.float().clamp_(0.0, 1.0).mul_(255.0).round_().to(torch.uint8)
+            else:
+                guide[:tail_ov] = tail_src.to(dtype=guide.dtype)
+            del tail_src
+    from ..h3_fast_encode import pick_ref_vae as _pick_ref_vae
+    guide_vae, _used_tae_guide = _pick_ref_vae(vae, ref_encode_mode, is_video=True)
+    ref_img_vae, _used_tae_ref = _pick_ref_vae(vae, ref_encode_mode, is_video=False)
+    if _used_tae_guide or _used_tae_ref:
+        print("[H3 多角色替换] TAEH3 极速编码已启用：引导视频=%s，参考图=%s"
+              % ("TAEH3" if _used_tae_guide else "原VAE", "TAEH3" if _used_tae_ref else "原VAE"))
     try:
-        # 优先在加载 15GB Qwen3-VL 之前先用 Video VAE 编码 guide 视频，
-        # 使 guide + 3 张参考图的 VAE 编码连续在同一次显存驻留内完成，避免
-        # 「VAE -> 15GB Qwen 踢出 VAE -> 重载 VAE 编 guide」的来回换出
+        # 优先在加载 15GB Qwen3-VL 之前先编码 guide 视频（开启 TAEH3 时仅占 23MB 显存且快 ~10x），
+        # 避免「VAE -> 15GB Qwen 踢出 VAE -> 重载 VAE 编 guide」的来回换出
         pre_guide_latent = None
-        if vae is not None and hasattr(vae, "encode") and guide is not None:
+        if guide_vae is not None and hasattr(guide_vae, "encode") and guide is not None:
             try:
                 import node_helpers
                 from comfy_extras.nodes_minimax_h3 import _resize as _h3_resize
@@ -934,7 +1279,7 @@ def encode(clip, vae, guide, mode, refs, n, h, w, audio_vae=None, driver_audio=N
                     while g_count % 17 != 5:
                         g_count -= 1
                 g_resized = _h3_resize(g_frames[:g_count], int(w), int(h), "center")
-                pre_guide_latent = vae.encode(g_resized)
+                pre_guide_latent = guide_vae.encode(g_resized)
                 del g_frames, g_resized
             except Exception:
                 pre_guide_latent = None
@@ -947,7 +1292,7 @@ def encode(clip, vae, guide, mode, refs, n, h, w, audio_vae=None, driver_audio=N
                 height=int(h),
                 length=int(n),
                 ref_image_size=ref_size,
-                vae=vae,
+                vae=ref_img_vae,
                 ref_images=ref_dict,
             )
         )
@@ -972,12 +1317,19 @@ def encode(clip, vae, guide, mode, refs, n, h, w, audio_vae=None, driver_audio=N
 
         if driver_audio is not None:
             latent = _lock_audio_stream(latent, audio_vae, driver_audio)
+        if tail_ov > 0 and prev_tail is not None:
+            seg_label = f"第 {prev_seg_index} 段" if prev_seg_index is not None else "上一段"
+            enc_label = "TAEH3" if _used_tae_guide else "原VAE"
+            print(
+                f"[H3 多角色替换] 一镜到底无缝续接已启用：复用{seg_label}末尾 {tail_ov} 帧引导前缀"
+                f"（统一走 {enc_label} 编码，无 noise_mask 撕裂）"
+            )
     finally:
         # 编码完立即释放 15GB Qwen3-VL 文本编码器与 Video/Audio VAE，防止后续加载 H3 时
         # 触发 DynamicVRAM Pin error 与 3GB+ 权重 offload 拖慢采样
         try:
             from comfy import model_management
-            for obj in (clip, vae, audio_vae):
+            for obj in (clip, vae, guide_vae, ref_img_vae, audio_vae):
                 patcher = getattr(obj, "patcher", None)
                 if patcher is not None:
                     model_management.unload_model_and_clones(patcher, unload_additional_models=False)

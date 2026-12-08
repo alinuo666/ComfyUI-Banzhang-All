@@ -392,6 +392,44 @@
     text-align: center;
 }
 
+.bzms-card-scale {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-top: 2px;
+    padding-top: 4px;
+    border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.bzms-scale-lbl {
+    font-size: 10px;
+    color: var(--bz-muted);
+    flex: none;
+}
+
+.bzms-scale-slider {
+    flex: 1;
+    min-width: 0;
+    height: 14px;
+    margin: 0;
+    accent-color: var(--slot-color, #0a84ff);
+    cursor: pointer;
+}
+
+.bzms-scale-val {
+    font-size: 10px;
+    font-variant-numeric: tabular-nums;
+    color: var(--bz-muted);
+    width: 30px;
+    text-align: right;
+    flex: none;
+}
+
+.bzms-scale-val.is-custom {
+    color: var(--slot-color, #0a84ff);
+    font-weight: 600;
+}
+
 .bzms-arrow {
     color: #636369;
     font-size: 11px;

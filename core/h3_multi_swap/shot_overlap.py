@@ -65,6 +65,41 @@ class ShotOverlap:
             return range(0)
         return range(max(left["start"], right["start"]), min(left["end"], right["end"]))
 
+    @staticmethod
+    def load_prev_tail_from_manifest(manifest, h: int, w: int):
+        """同镜头一镜到底续段时，读取上段已生成成片的末尾重叠帧（硬切或缺失返回 (None, None)）。"""
+        if not isinstance(manifest, dict):
+            return None, None
+        segments = manifest.get("segments") or []
+        cur_idx = int(manifest.get("current_index", 0) or 0)
+        if cur_idx < 2 or cur_idx > len(segments):
+            return None, None
+        prev_seg = segments[cur_idx - 2]
+        cur_seg = segments[cur_idx - 1]
+        if cur_seg.get("hard_cut_before") or prev_seg.get("shot_index") != cur_seg.get("shot_index"):
+            return None, None
+        ov = int(cur_seg.get("overlap_prev", 0) or 0)
+        if ov <= 0 or not manifest.get("cache_dir"):
+            return None, None
+        from tempfile import gettempdir
+        root = (Path(gettempdir()) / "banzhang_shot_cache").resolve()
+        cache_dir = Path(manifest["cache_dir"]).resolve()
+        if not cache_dir.is_relative_to(root) or cache_dir == root:
+            return None, None
+        prev_idx = int(prev_seg.get("index", cur_idx - 1))
+        prev_path = cache_dir / f"seg_{prev_idx:04d}.npy"
+        if not prev_path.is_file():
+            return None, None
+        try:
+            arr = np.load(prev_path, mmap_mode="r", allow_pickle=False)
+            if arr.ndim != 4 or arr.shape[0] < ov or arr.shape[1] != int(h) or arr.shape[2] != int(w) or arr.shape[3] < 3:
+                return None, None
+            tail_np = np.array(arr[-ov:, :, :, :3], copy=True)
+            tail = torch.from_numpy(tail_np).float().div_(255.0).clamp_(0.0, 1.0)
+            return tail, prev_idx
+        except Exception:
+            return None, None
+
     def load(self, video, expected):
         if self.index <= 1 or not expected:
             return {}

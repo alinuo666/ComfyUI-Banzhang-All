@@ -148,11 +148,21 @@ export function installShots(ui) {
          按"空素材"编译 → 参考图全丢。症状是**媒体架显示"本段用 3"、
          导演台却报"本段媒体架槽位为空"**，两边打架，就是这条。 */
       if (mst && mst.shared) return widgetSnap(rn) || segMemSnap(rn, keyCid);
-      /* 架面已停在别的段：widget 是别的段的，绝不能碰，只信段记忆；记忆空就
-         如实返回 null（"这一段没素材"），不能拿别段/空架面填。
-         注意 cur 为空 = "还没停在任何段"，不是"停在别的段"，此时不存在串段
-         风险，照常读架面。 */
-      if (mst && mst.cur && String(mst.cur) !== keyCid) return segMemSnap(rn, keyCid);
+      /* 架面已停在别的段：先检查是不是同一段临时键刚升级成 keyCid，若是则认领并读当前架面；
+         否则 widget 确实是别的段的，绝不能碰，只信段记忆；记忆空就如实返回 null。 */
+      if (mst && mst.cur && String(mst.cur) !== keyCid) {
+        const shots = (proj() && Array.isArray(proj().shots)) ? proj().shots : [];
+        const shot = shots.find((s) => s && String(s.clip || "") === keyCid);
+        const sid = shot && shot.id ? String(shot.id) : "";
+        if (sid && (String(mst.cur) === sid || String(mst.cur) === "__new__" + sid)) {
+          try { rn.gmr.claimSegRack?.(mst.cur, keyCid); } catch (_) {}
+          if (live && live.slots) {
+            return clone({ slots: live.slots, fps: live.fps || 0, audio_out: live.audio_out || 0 });
+          }
+          return widgetSnap(rn) || segMemSnap(rn, keyCid);
+        }
+        return segMemSnap(rn, keyCid);
+      }
       /* 旧实例没有可用的内存架面时，使用序列化快照。 */
       return widgetSnap(rn) || segMemSnap(rn, keyCid);
     }

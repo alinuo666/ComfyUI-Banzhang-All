@@ -2934,6 +2934,7 @@ class Banzhang_ImageCompare:
         "两路视频从各自开头按标称帧率对齐到 A 的时间轴，取共同播放时段。\n"
         "单张图贯穿整段，帧批次按序号对齐。B 缩放到 A 的尺寸。\n"
         "CUDA 分批比较，支持静音滑杆预览。输出 RGB 图像批次及同模式的硬编码视频。\n"
+        "视频输出保留一条源音轨：优先视频 A，A 无音轨时用视频 B，按对比画面时长截齐。\n"
         "只生成已接线的输出，空接时只生成预览。图像输入的默认视频帧率为 24 fps。"
     )
 
@@ -2952,8 +2953,8 @@ class Banzhang_ImageCompare:
                 "🖼️ 图像B": ("IMAGE", {
                     "tooltip": "要对比的第二张图（或帧批次），显示在分隔滑杆右侧。\n"
                                "尺寸与 A 不一致时自动缩放到 A 的尺寸。"}),
-                "video_a": ("VIDEO", {"tooltip": "接视频对象作为 A，与图像 A 二选一。"}),
-                "video_b": ("VIDEO", {"tooltip": "接视频对象作为 B，与图像 B 二选一。"}),
+                "video_a": ("VIDEO", {"tooltip": "接视频对象作为 A，与图像 A 二选一。视频输出优先使用 A 的音轨。"}),
+                "video_b": ("VIDEO", {"tooltip": "接视频对象作为 B，与图像 B 二选一。A 无音轨时使用 B 的音轨。"}),
             },
             "hidden": {"comparison_outputs": "BANZHANG_COMPARISON_OUTPUTS"},
         }

@@ -53,6 +53,28 @@
 # 导入所有模块的节点映射
 # ==============================================================================
 
+# 0a. 屏蔽 ComfyUI 动态显存模式下分块/逐帧推理反复刷屏的 INFO 日志
+try:
+    import logging as _bz_logging
+
+    class _BZDynamicVRAMLogFilter(_bz_logging.Filter):
+        _bz_dyn_vram_log_filter = True
+
+        def filter(self, record):
+            if record.levelno <= _bz_logging.INFO:
+                try:
+                    if "prepared for dynamic VRAM loading." in record.getMessage():
+                        return False
+                except Exception:
+                    pass
+            return True
+
+    _bz_root_logger = _bz_logging.getLogger()
+    if not any(getattr(f, "_bz_dyn_vram_log_filter", False) for f in _bz_root_logger.filters):
+        _bz_root_logger.addFilter(_BZDynamicVRAMLogFilter())
+except Exception:
+    pass
+
 # 0. 内置调度器（必须最先执行：后面有模块在 import 阶段就给「调度器」下拉
 #    取了一次列表快照，晚于它注册的名字永远进不了那个节点的下拉）
 try:
@@ -1134,6 +1156,14 @@ try:
     NODE_DISPLAY_NAME_MAPPINGS.update(banzhang_h3_multi_swap.NODE_DISPLAY_NAME_MAPPINGS)
 except Exception as e:
     print(f"⚠️ [班长全家桶] H3 多角色替换节点加载失败: {e}")
+
+# 57.7 ✂️ BEN3 一键抠图（基于 MIT 协议 BEN3 / MHFNet + DINOv3，一键换白底/暗灰底/透明，用完自动释显存）
+try:
+    from .nodes import banzhang_ben3_rmbg
+    NODE_CLASS_MAPPINGS.update(banzhang_ben3_rmbg.NODE_CLASS_MAPPINGS)
+    NODE_DISPLAY_NAME_MAPPINGS.update(banzhang_ben3_rmbg.NODE_DISPLAY_NAME_MAPPINGS)
+except Exception as e:
+    print(f"⚠️ [班长全家桶] BEN3 一键抠图节点加载失败: {e}")
 
 # 57.7 🍎 工作流全景总控台（零连线全局运行监控、小白错误医生、耗时 Top 榜、历史运行对比）
 try:

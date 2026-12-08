@@ -1207,10 +1207,30 @@ export function mountAudioLane(opts = {}) {
   /* 「每段秒数」→ 生成总帧数的唯一换算：一次吸到 17k+5 格（与后端
      snap_frames 同格）。不额外加承接帧 —— 首段没有承接，统一加了会让
      尾段音频又被多吃一截。 */
-  function segFrames() {
+  function segFramesFor(sec) {
     const f = fpsOf();
-    const n = 5 + 17 * Math.round((segSec * f - 5) / 17);
+    const n = 5 + 17 * Math.round((sec * f - 5) / 17);
     return Math.max(5, Math.min(MAX_FRAMES, n));
+  }
+  function segFrames() {
+    return segFramesFor(segSec);
+  }
+  function resolveInitialSegSec(dur) {
+    const f = fpsOf();
+    const maxSec = Math.max(1, Math.floor(MAX_FRAMES / f));
+    const budget = Math.max(1, Math.round(dur * f));
+    // 方案 B：① 音频 ≤ 单段上限（29 秒）：找最小整数秒使 17k+5 格 ≥ 音频帧数，确保 1 段装下整条音频，
+    // 随后后端 shrink_frames 自动把画面精确对齐到音频真实长度。
+    if (dur <= maxSec && budget <= segFramesFor(maxSec)) {
+      let s = Math.min(maxSec, Math.max(1, Math.ceil(dur)));
+      while (s < maxSec && segFramesFor(s) < budget) s += 1;
+      return s;
+    }
+    // ② 音频 > 单段上限（必须分段）：优先继承导演台面板当前设好的「时长」，未提供时再沿用当前 segSec。
+    const panelSec = typeof opts.getDefaultSegSec === "function"
+      ? Math.round(Number(opts.getDefaultSegSec()) || 0) : 0;
+    if (panelSec >= 1) return Math.min(maxSec, panelSec);
+    return Math.max(1, Math.min(maxSec, segSec));
   }
 
   /* 把「每段 N 秒」落成 H3 的合法帧。
@@ -1437,7 +1457,11 @@ export function mountAudioLane(opts = {}) {
     const files = tracks.filter((x) => !x.placeholder)
       .map((x) => x.rel).filter(Boolean).concat([rel]);
     let need = 0, added = 0, extra = 0, slice = null;
-    if (isMain) ({ need, added, extra, slice } = await planSegments(dur, files));
+    if (isMain) {
+      segSec = resolveInitialSegSec(dur);
+      localStorage.setItem(LS_SEG, String(segSec));
+      ({ need, added, extra, slice } = await planSegments(dur, files));
+    }
 
     const t = isMain ? attachFirstTrack(rel, file.name, dur, sr)
                      : newTrack(rel, file.name, dur, sr, "all");

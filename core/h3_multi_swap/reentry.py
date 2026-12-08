@@ -1,5 +1,6 @@
 """Match source people on SAM masks when segment overlap loses the target."""
 
+import cv2
 import numpy as np
 import torch
 import torch.nn.functional as F
@@ -8,6 +9,10 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+
+
+APPEARANCE_SCORE = 0.65
+APPEARANCE_MARGIN = 0.05
 
 
 def crop_person(frame, mask):
@@ -27,6 +32,7 @@ def crop_person(frame, mask):
     return crop.mul(255).round_().byte().numpy()
 
 
+@torch.no_grad()
 def _features(path, crops):
     from safetensors import safe_open
     from comfy import model_management, model_patcher, ops
@@ -172,7 +178,7 @@ def find_people(video, masks, bank, slots):
                 i, oid = ranked[0]
                 alternative = pos[ranked[1][0]] if len(ranked) > 1 else 0.0
                 margin = pos[i] - max(rivals[i], alternative)
-                if pos[i] >= 0.65 and margin >= 0.05:
+                if pos[i] >= APPEARANCE_SCORE and margin >= APPEARANCE_MARGIN:
                     if best_cand is None or pos[i] > best_cand[0]:
                         best_cand = (float(pos[i]), frame, oid)
             if best_cand is not None:
@@ -182,6 +188,81 @@ def find_people(video, masks, bank, slots):
                 print(f"[H3 多角色替换] 槽位 {slot} 在第 {frame + 1} 帧自动续认（外观相似度 {score:.3f}）。")
 
     return recovered if len(recovered) == len(slots) else {}
+
+
+def _track_anchor_motion(mask, anchor, distance):
+    x, y, w, h = cv2.boundingRect(mask.astype(np.uint8, copy=False))
+    ax, ay, aw, ah = cv2.boundingRect(anchor.astype(np.uint8, copy=False))
+    if not (w and h and aw and ah):
+        return False
+    shift = np.hypot(x + w / 2 - ax - aw / 2, y + h / 2 - ay - ah / 2)
+    # 搜索范围随时间差增长，短距离纠错仍要符合连续动作。
+    reach = max(np.hypot(aw, ah), np.hypot(w, h)) * (0.75 + distance / 12)
+    return shift <= reach
+
+
+def match_track_anchors(video, masks, seeds, searches, reserved, overlap_ratio):
+    """原始绑定提供身份，异常区间只接纳可区分且运动可达的候选。"""
+    import folder_paths
+
+    checkpoint = folder_paths.get_full_path("geometry_estimation", "moge_2_vits_normal.safetensors")
+    if not checkpoint:
+        return {}
+    references = []
+    for slot, anchors in seeds.items():
+        for frame, mask in anchors:
+            crop = crop_person(video[frame], mask > 0.5)
+            if crop is not None:
+                references.append((slot, crop))
+    candidates = []
+    for frame, people in masks.items():
+        for oid, mask in people.items():
+            crop = crop_person(video[frame], mask)
+            if crop is not None:
+                candidates.append((frame, oid, mask, crop))
+    if not references or not candidates:
+        return {}
+
+    crops = [crop for _, crop in references] + [item[3] for item in candidates]
+    features = _features(checkpoint, crops)
+    if features is None:
+        return {}
+    count = len(references)
+    similarities = features[count:] @ features[:count].T
+    reference_slots = np.array([slot for slot, _ in references])
+    by_frame = {}
+    for i, (frame, oid, mask, _) in enumerate(candidates):
+        by_frame.setdefault(frame, []).append((i, oid, mask))
+
+    matches = {}
+    for slot, frames in searches.items():
+        target = reference_slots == slot
+        if not target.any():
+            continue
+        scores = similarities[:, target].max(axis=1)
+        rivals = similarities[:, ~target].max(axis=1) if (~target).any() else np.zeros_like(scores)
+        for frame, (anchor_frame, anchor_mask) in frames.items():
+            options = []
+            for i, oid, mask in by_frame.get(frame, ()):
+                if not _track_anchor_motion(mask, anchor_mask, abs(frame - anchor_frame)):
+                    continue
+                if any(other != slot and overlap_ratio(mask, used) > 0.60
+                       for other, used in reserved.get(frame, {}).items()):
+                    continue
+                options.append((i, oid, mask))
+            if not options:
+                continue
+            options.sort(key=lambda item: scores[item[0]], reverse=True)
+            i, oid, mask = options[0]
+            alternative = scores[options[1][0]] if len(options) > 1 else 0
+            if scores[i] >= APPEARANCE_SCORE and scores[i] - max(rivals[i], alternative) >= APPEARANCE_MARGIN:
+                matches.setdefault((frame, oid), []).append((slot, mask))
+    accepted = {}
+    for (frame, _), owners in matches.items():
+        if len(owners) == 1:
+            slot, mask = owners[0]
+            accepted.setdefault(slot, {})[frame] = mask
+    return accepted
 
 
 def _face_worker():

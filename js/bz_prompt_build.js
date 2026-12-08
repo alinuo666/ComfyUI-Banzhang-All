@@ -540,13 +540,16 @@ class PromptBuilder {
   async primeDesk(castNode, cid) {
     this._libWords.clear();
     cid = String(cid || "");
-    if (!cid) return;
+    const dnode = deskNodeOf(castNode);
+    /* 提交前安全收口编辑框未落地内容（如中文输入法上屏帧延迟、临时键刚升级），
+       即使 cid 为空（首段未登记）也要先收口再早退，严格防跨段覆盖。 */
+    try { dnode?.deskUI?.flushEdit?.(cid, castNode); } catch (_) {}
+    if (!cid) return null;
 
     const h3 = castNode && castNode.h3ui;
     const nm = (h3 && typeof h3.castName === "function")
       ? String(h3.castName() || "") : "";
     /* 本地副本只用来"写穿"和"库里没有时兜底"，不作为取数源。 */
-    const dnode = deskNodeOf(castNode);
     let local = "", localHas = false;
     if (dnode && dnode.deskUI && typeof dnode.deskUI.snapshot === "function") {
       const snap = dnode.deskUI.snapshot();
@@ -566,7 +569,7 @@ class PromptBuilder {
       this._libWords.set(cid, localHas
         ? { text: local, has: true, src: fromVideo ? "视频还原(本次提交)" : "local(读不到片名)" }
         : { text: "", has: false, src: "缺词" });
-      return;
+      return this._libWords.get(cid) || null;
     }
     /* 写穿：把本次提交的词同步进库；冲突照样明说，但**不改本次用词**。 */
     if (localHas && local) {
@@ -599,6 +602,7 @@ class PromptBuilder {
     } else {
       this._libWords.set(cid, { text: "", has: localHas, src: localHas ? "本次提交(空)" : "缺词" });
     }
+    return this._libWords.get(cid) || null;
   }
 
   /* ---------------------------------------------------------------

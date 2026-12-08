@@ -9,6 +9,7 @@ RIFE 和 EMA-VFI 两个引擎共用这一套：
     2. 报告自己支持多高的插帧倍数
 """
 import gc
+import inspect
 import os
 import struct
 import zipfile
@@ -153,6 +154,70 @@ def interp_mids(infer, img0, img1, rounds: int) -> list:
             + interp_mids(infer, mid, img1, rounds - 1))
 
 
+def _get_frame_timecode_cls():
+    """兼容 PySceneDetect 0.6.x 与 0.7+ 的 FrameTimecode 导入路径。"""
+    try:
+        from scenedetect import FrameTimecode
+        return FrameTimecode
+    except Exception:
+        try:
+            from scenedetect.frame_timecode import FrameTimecode
+            return FrameTimecode
+        except Exception:
+            return None
+
+
+def _to_frame_int(item) -> int:
+    """将 process_frame 返回的帧号或 FrameTimecode 统一转换为 int 帧序号。"""
+    frame_num = getattr(item, "frame_num", None)
+    if frame_num is not None:
+        return int(frame_num)
+    getter = getattr(item, "get_frames", None)
+    if callable(getter):
+        return int(getter())
+    return int(item)
+
+
+def make_scenedetect_stepper(det, fps: float = 24.0):
+    """构造兼容 PySceneDetect <=0.6.x (int) 与 >=0.7.0 (FrameTimecode) 的步进函数。
+
+    0.7+ 把 SceneDetector.process_frame 第一参数从 int 改为 FrameTimecode，
+    直接传 int 会触发 `'int' object has no attribute 'frame_rate'`。
+    通过签名检查预判并在首次签名不匹配时自动切换重试，确保双版本稳定运行。
+    """
+    frame_timecode_cls = _get_frame_timecode_cls()
+    use_timecode = False
+    if frame_timecode_cls is not None:
+        try:
+            params = list(inspect.signature(det.process_frame).parameters.values())
+            if params:
+                first = params[0]
+                ann_str = str(first.annotation)
+                if first.name != "frame_num" or "FrameTimecode" in ann_str:
+                    use_timecode = True
+        except Exception:
+            use_timecode = False
+
+    def step(idx: int, bgr: np.ndarray) -> list[int]:
+        nonlocal use_timecode
+        idx_int = int(idx)
+        arg = frame_timecode_cls(idx_int, fps) if (use_timecode and frame_timecode_cls is not None) else idx_int
+        try:
+            res = det.process_frame(arg, bgr)
+        except (AttributeError, TypeError):
+            if not use_timecode and frame_timecode_cls is not None:
+                use_timecode = True
+                res = det.process_frame(frame_timecode_cls(idx_int, fps), bgr)
+            elif use_timecode:
+                use_timecode = False
+                res = det.process_frame(idx_int, bgr)
+            else:
+                raise
+        return [_to_frame_int(c) for c in (res or ())]
+
+    return step
+
+
 class StreamSceneCutDetector:
     """流式单帧切镜检测器（与「人脸修复台」detect_scene_cuts 同款三层实现）。
 
@@ -162,7 +227,7 @@ class StreamSceneCutDetector:
       3. 无 cv2 时走纯 NumPy RGB 帧差（diff >= 18.0，间隔 >= 5 帧）
     """
 
-    def __init__(self, threshold: float = 27.0, min_scene_len: int = 5):
+    def __init__(self, threshold: float = 27.0, min_scene_len: int = 5, fps: float = 24.0):
         self.threshold = float(threshold)
         self.min_scene_len = int(min_scene_len)
         self._frame_idx = 0
@@ -170,6 +235,7 @@ class StreamSceneCutDetector:
         self._prev_feat = None
         self._cv2 = None
         self._det = None
+        self._det_step = None
         self.backend = "numpy-rgb"
 
         try:
@@ -183,9 +249,11 @@ class StreamSceneCutDetector:
             self._det = ContentDetector(
                 threshold=self.threshold, min_scene_len=self.min_scene_len
             )
+            self._det_step = make_scenedetect_stepper(self._det, fps=fps)
             self.backend = "scenedetect"
         except Exception:
             self._det = None
+            self._det_step = None
             if self._cv2 is not None:
                 self.backend = "cv2-hsv"
 
@@ -208,10 +276,16 @@ class StreamSceneCutDetector:
         self._frame_idx += 1
         small = self._resize_small(rgb_np)
 
-        if self._det is not None:
+        if self._det is not None and self._det_step is not None:
             bgr = small[:, :, ::-1]
-            res = self._det.process_frame(idx, bgr)
-            return bool(res) and idx > 0
+            try:
+                res = self._det_step(idx, bgr)
+                return bool(res) and idx > 0
+            except Exception as exc:
+                print(f"[班长插帧] PySceneDetect 切镜检测不兼容，已自动降级为内置帧差检测：{exc}")
+                self._det = None
+                self._det_step = None
+                self.backend = "cv2-hsv" if self._cv2 is not None else "numpy-rgb"
 
         if self._cv2 is not None:
             hsv = self._cv2.cvtColor(small, self._cv2.COLOR_RGB2HSV).astype(np.float32)
@@ -286,5 +360,5 @@ def stream_interpolate(frames_iter, total_in: int, rounds: int, sink, infer,
 
 __all__ = ["MULTIPLIER_ROUNDS", "SUPPORTED_MULTIPLIERS", "rounds_for", "free_cache",
            "weight_ok", "head_bytes", "size_of", "quarantine",
-           "to_gpu", "to_np", "interp_mids", "StreamSceneCutDetector",
-           "stream_interpolate"]
+           "to_gpu", "to_np", "interp_mids", "make_scenedetect_stepper",
+           "StreamSceneCutDetector", "stream_interpolate"]

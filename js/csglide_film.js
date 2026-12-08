@@ -996,6 +996,8 @@ export function createFilmMonitor(opts = {}) {
       getCurClip: () => String((st && st.cur) || ""),
       /* 音频模式（有无主音轨）翻转 → 宿主重渲染设置面板「时长」（方案 B）。 */
       onAudioModeChange: opts.onAudioModeChange,
+      /* 拖入主音轨前读取面板当前设定的「时长」（净长秒数），避免退回默认 10 秒。 */
+      getDefaultSegSec: opts.getDefaultSegSec,
       /* 选中轨变化 → 宿主更新 ✂ 按钮可用态（没选中就置灰）。 */
       onSelectChange: opts.onAudioSelectChange,
     });

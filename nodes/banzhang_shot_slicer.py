@@ -100,14 +100,20 @@ def detect_scene_cuts(images: torch.Tensor, threshold: float = 27.0, min_scene_l
 
     try:
         from scenedetect.detectors import ContentDetector
+        try:
+            from ..core.banzhang_stream_util import make_scenedetect_stepper
+        except ImportError:
+            from core.banzhang_stream_util import make_scenedetect_stepper
         det = ContentDetector(threshold=float(threshold), min_scene_len=int(min_scene_len))
+        step = make_scenedetect_stepper(det)
         for i in range(T):
             bgr = small[i][:, :, ::-1]
-            res = det.process_frame(i, bgr)
+            res = step(i, bgr)
             if res:
-                cuts.extend(int(c) for c in res)
+                cuts.extend(res)
         used_scenedetect = True
     except Exception:
+        cuts = []
         used_scenedetect = False
 
     if not used_scenedetect:
@@ -303,12 +309,15 @@ class BanZhang_ShotSlicer:
             overlap = min(9, floor_h3_frames(max_seg_frames) // 3)
         segments = build_segments(shots, max_seg_frames=max_seg_frames, overlap_frames=overlap)
         total_segs = len(segments)
-        safe_idx = max(1, min(cur_seg, total_segs))
-        seg = segments[safe_idx - 1]
-
         job_id = _video_fingerprint(images, shots, max_seg_frames, overlap) if (not batch_name or batch_name == "auto") else batch_name
         cache_dir = os.path.join(tempfile.gettempdir(), "banzhang_shot_cache", job_id)
         os.makedirs(cache_dir, exist_ok=True)
+
+        safe_idx = cur_seg if (1 <= cur_seg <= total_segs) else 1
+        if safe_idx > 1 and not any(Path(cache_dir).glob("seg_*.npy")):
+            print(f"[智能分镜切片] 检测到全新任务但隐藏段落停留在第 {safe_idx} 段，已自动复位从第 1 段顺序生成。")
+            safe_idx = 1
+        seg = segments[safe_idx - 1]
 
         seg_frames = images[seg["start"]:seg["end"]]
         seg_frames = _pad_to_aligned(seg_frames, seg["aligned_len"])
@@ -580,9 +589,20 @@ class BanZhang_ShotMerger:
                 c_shift = np.clip(prev_mean - next_mean * c_scale, -18.0, 18.0)
                 next_aligned = np.clip(next_slice * c_scale + c_shift, 0.0, 255.0)
 
-                # 2) 余弦权重平滑羽化重叠区
-                alpha = (0.5 - 0.5 * np.cos(np.linspace(0.0, np.pi, ov + 2, dtype=np.float32)[1:-1]))
-                alpha = alpha[:, None, None, None]
+                # 2) 短切口微过渡：仅在锚定重合度最高的前段做 3 帧极短余弦微切，
+                #    避免在运动镜头里对全部 9 帧重叠区做长跨度 50/50 像素硬叠产生双脚/双帽重影
+                if ov >= 5:
+                    cut_start = 2
+                    fade_len = min(3, ov - cut_start)
+                else:
+                    cut_start = 0
+                    fade_len = ov
+                alpha = np.zeros((ov, 1, 1, 1), dtype=np.float32)
+                if fade_len > 0:
+                    fade = 0.5 - 0.5 * np.cos(np.linspace(0.0, np.pi, fade_len + 2, dtype=np.float32)[1:-1])
+                    alpha[cut_start:cut_start + fade_len, 0, 0, 0] = fade
+                if cut_start + fade_len < ov:
+                    alpha[cut_start + fade_len:, 0, 0, 0] = 1.0
                 blended = np.clip(np.rint(prev_slice * (1.0 - alpha) + next_aligned * alpha), 0, 255).astype(np.uint8)
                 merged[cursor - ov:cursor] = blended
                 prefix = _reentry_prefix(prefix_path, prompt, manifest.get("slicer_node_id"),
@@ -618,7 +638,10 @@ class BanZhang_ShotMerger:
         images = torch.from_numpy(merged)
         if not _compact_merge_output(prompt, kwargs.get("unique_id")):
             images = images.float().div_(255)
-        return {"ui": {"text": [status]}, "result": (images, full_audio, status)}
+        ui_payload = {"text": [status]}
+        if manifest.get("slicer_node_id"):
+            ui_payload["reset_slicer"] = [str(manifest["slicer_node_id"])]
+        return {"ui": ui_payload, "result": (images, full_audio, status)}
 
 
 NODE_CLASS_MAPPINGS = {

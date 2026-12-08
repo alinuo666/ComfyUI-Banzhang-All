@@ -1726,6 +1726,9 @@ def parse_h3_data(raw, *, default_length=124):
         # 控件：h3_data 已在 IS_CHANGED 里，改倍数走同一条失效链，且不占
         # widgets_values 的位置（旧工程回填不会被顶位）。
         "ref_scale_hd": _ref_hd_scale(data.get("ref_scale_hd")),
+        # 参考编码加速（方案 3）：TAEH3 极速参考编码 + 参考视频动态关键帧压缩
+        "ref_encode_mode": str(data.get("ref_encode_mode") or "video").strip(),
+        "ref_video_compress": str(data.get("ref_video_compress") or "balanced").strip(),
         "prompt": str(data.get("prompt") or ""),
         "first": one("first"),
         "last": one("last"),
@@ -1816,6 +1819,8 @@ SEG_KEY_OWNER = {
     "ref_image_size": "db",
     "ref_video_size": "db",
     "ref_video_fps":  "db",
+    "ref_encode_mode": "db",
+    "ref_video_compress": "db",
     "ref_scale_hd":   "db",
 
     # —— 编译 / 运行上下文：**库里根本没有**（实测 61 段全缺）。
@@ -2758,24 +2763,29 @@ class CSGlideCast:
                 target = _ref_target_long(size_mode, max(width, height), ref_scale)
                 scale = min(1.0, target / max(w, h))   # never upscale, all tiers share this
                 tw, th = _fit_long(w * scale), _fit_long(h * scale)
+            from ..core.h3_fast_encode import pick_ref_vae as _pick_ref_vae
+            img_vae, _used_tae_img = _pick_ref_vae(
+                vae, cfg.get("ref_encode_mode", "off"), is_video=False, log=_log)
             # 参考图编码缓存（20261023 P1 性能专项）：同文件 + 同编码尺寸直接复用
-            # 缩放张量与视频 VAE 潜空间，改文案重跑 / 多分段 / 二采三采不再重复
-            # PIL 解码 + lanczos 缩放 + VAE 编码。缓存键与缓存策略见文件前部
-            # _ref_image_cache_*。
+            # 缩放张量与视频 VAE 潜空间；缓存键区分原 VAE 与 TAEH3 避免跨模式串缓存。
             img_key = _ref_image_cache_key(slot["file"], tw, th)
+            if _used_tae_img and img_key is not None:
+                img_key = img_key + ("taeh3",)
             img_hit = _ref_image_cache_get(img_key)
             if img_hit is not None:
                 # pixels 喂 Qwen 视觉那一路，clone 一份防止下游就地写污染缓存；
                 # latent 下游只做 .to(float32)/.to(device) 的只读消费（与音频缓存同口径）。
                 resized = img_hit[0].clone()
                 img_latent = img_hit[1]
-                _log("图片 @图片%d %s  原图 %dx%d → 编码 %dx%d  潜空间 %dx%d  复用缓存（跳过缩放与 VAE 编码）"
-                     % (n, os.path.basename(slot["file"]), w, h, tw, th, th // 16, tw // 16))
+                _log("图片 @图片%d %s  原图 %dx%d → 编码 %dx%d  潜空间 %dx%d  复用缓存（跳过缩放与%s编码）"
+                     % (n, os.path.basename(slot["file"]), w, h, tw, th, th // 16, tw // 16,
+                        " TAEH3 " if _used_tae_img else " VAE "))
             else:
                 resized = _resize(img[:1], tw, th, "disabled")
-                _log("图片 @图片%d %s  原图 %dx%d → 编码 %dx%d  潜空间 %dx%d"
-                     % (n, os.path.basename(slot["file"]), w, h, tw, th, th // 16, tw // 16))
-                img_latent = vae.encode(resized)
+                _log("图片 @图片%d %s  原图 %dx%d → 编码 %dx%d  潜空间 %dx%d%s"
+                     % (n, os.path.basename(slot["file"]), w, h, tw, th, th // 16, tw // 16,
+                        "  [TAEH3]" if _used_tae_img else ""))
+                img_latent = img_vae.encode(resized)
                 _ref_image_cache_put(img_key, resized, img_latent)
             # 验证：resized 全程只物化一次 —— _resize 仅新建这一份张量；vae.encode 只读取它、
             # 返回 latent（非原地）；下面 ref_items["data"] 与下游 _vision_entry 均存引用而非拷贝，
@@ -2815,20 +2825,29 @@ class CSGlideCast:
                     "H3 Studio: %s gave only %d frames after trimming; H3 needs %d. "
                     "Widen the trim, or use the 'last 22f' quick pick."
                     % (slot["file"], n, MIN_REF_FRAMES))
+            from ..core.h3_fast_encode import (
+                compress_ref_video_frames as _compress_ref_video,
+                pick_ref_vae as _pick_ref_vae,
+            )
+            orig_n = n
+            frames, _, n = _compress_ref_video(
+                frames, mode=cfg.get("ref_video_compress", "off"), min_frames=MIN_REF_FRAMES)
             while n % 17 != 5:
                 n -= 1
             frames = frames[:n]
-            z = vae.encode(frames)
+            vid_vae, _used_tae_vid = _pick_ref_vae(
+                vae, cfg.get("ref_encode_mode", "off"), is_video=True, log=_log)
+            z = vid_vae.encode(frames)
 
             # 整段 float32 全帧只在编码阶段用到；之后唯一消费者是半速预览帧。
             # 高级索引会拷贝（拥有独立 storage），因此先抽出预览帧，再释放整段
             # 全帧（约 n*H*W*3*4 字节），避免下一段视频解码时峰值显存叠加。
-            # 预览保持 0.5 秒一格：抽帧后每帧的时长变成 stride/slot_fps，步长
-            # 必须跟着变，否则调低帧率会把预览也一起放慢。
-            stride = max(1, int(slot_fps // 2))
+            # 预览保持 0.5 秒一格：动态压缩后按有效帧率换算时间戳，保持时间跨度准确。
+            eff_fps = max(1.0, slot_fps * (float(n) / float(max(1, orig_n))))
+            stride = max(1, int(eff_fps // 2))
             sample_idx = list(range(0, frames.shape[0], stride))
             sample = frames[sample_idx]
-            timestamps = [i * stride / slot_fps for i in range(len(sample_idx))]
+            timestamps = [i * stride / eff_fps for i in range(len(sample_idx))]
             del frames
 
             audio_latent, ref_audio_t, audio_note = None, 0, ""
@@ -2857,9 +2876,12 @@ class CSGlideCast:
             ref_blocks.append({"kind": "video_audio" if ref_audio_t else "video",
                                "latent_t": z.shape[2], "latent_h": ch // 16, "latent_w": cw // 16,
                                "ref_audio_t": ref_audio_t, "latent": z, "audio_latent": audio_latent})
-            _log("视频 @视频%d %s  成帧 %d  抽帧 %dfps  画布 %dx%d  含音轨=%s  参考音频时间=%d%s"
+            _compress_note = (
+                ("  [动态抽帧 %d→%d]" % (orig_n, n)) if orig_n != n else ""
+            ) + ("  [TAEH3]" if _used_tae_vid else "")
+            _log("视频 @视频%d %s  成帧 %d  抽帧 %dfps  画布 %dx%d  含音轨=%s  参考音频时间=%d%s%s"
                  % (vi, os.path.basename(slot["file"]), n, slot_fps, cw, ch,
-                    "是" if ref_audio_t else "否", ref_audio_t, audio_note))
+                    "是" if ref_audio_t else "否", ref_audio_t, audio_note, _compress_note))
 
         for n, slot in enumerate(cfg["audios"], start=1):
             if slot is None:

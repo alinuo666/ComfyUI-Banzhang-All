@@ -20,6 +20,7 @@ const LABELS = {
     pose_keypoint: "骨骼关键点",
     pose_backend: "骨骼来源",
     ref_image_size: "参考图精度",
+    ref_encode_mode: "编码加速",
     source_audio: "原始音频",
     shot_manifest: "分镜清单",
     guide_mode: "引导方式",
@@ -914,12 +915,32 @@ class Studio {
     }
 
     _getLinkedOriginNode(key) {
-        const port = this.node.inputs?.find((x) => x.name === `picture_${key}`);
-        if (!port || port.link == null) return null;
+        let port = this.node.inputs?.find((x) => x.name === `picture_${key}`);
         const graph = this.node.graph || app.graph;
-        const link = graph?.links?.[port.link] || (typeof graph?.getLink === "function" ? graph.getLink(port.link) : null);
-        if (!link) return null;
-        return graph?.getNodeById?.(link.origin_id) || null;
+        const seen = new Set();
+        while (port?.link != null && !seen.has(port.link)) {
+            seen.add(port.link);
+            const link = graph?.getLink?.(port.link) || graph?.links?.[port.link];
+            const origin = link && graph?.getNodeById?.(link.origin_id);
+            if (!origin) return null;
+
+            const type = origin.comfyClass || origin.type;
+            const imageInputs = (origin.inputs || []).filter((input) => input.type === "IMAGE");
+            if (type === "BanZhang_BEN3_RMBG") {
+                // 三路独立，未接入的槽位不能借用旁边角色的图片。
+                const inputName = [ "🖼️ 图像1", "🖼️ 图像2", "🖼️ 图像3" ][link.origin_slot];
+                port = imageInputs.find((input) => input.name === inputName);
+            } else if (type === "Reroute") {
+                port = origin.inputs?.[0];
+            } else {
+                const preview = origin.imgs?.[0];
+                if (origin.widgets?.some((w) => w.name === "image" && typeof w.value === "string" && w.value)
+                    || (preview?.complete && (preview.naturalWidth || preview.width))) return origin;
+                // 缩放、裁剪等只有一个图像输入时才能确定来源。
+                port = imageInputs.length === 1 ? imageInputs[0] : null;
+            }
+        }
+        return null;
     }
 
     _toThumbDataURL(img, maxSide = 128) {
@@ -1095,7 +1116,59 @@ class Studio {
             pairRow.append(personBox, arrow, target);
             const sub = el("small", "bzms-card-sub", boundId ? `ID:${boundId} · ${frameCount}帧` : "未绑定");
 
-            card.append(topRow, pairRow, sub, fileInput);
+            card.append(topRow, pairRow, sub);
+            if (this.mode?.value === "骨骼引导") {
+                const rawVal = Number(state.height_scales?.[key]);
+                const curScale = Number.isFinite(rawVal) ? Math.max(0.35, Math.min(1.2, rawVal)) : 1.0;
+                const scaleRow = el("div", "bzms-card-scale");
+                scaleRow.title = "骨骼引导身高比例（拖动调整，双击恢复 1.00；小动物/Q版建议 0.45~0.65）";
+                const scaleLabel = el("span", "bzms-scale-lbl", "身高");
+                const slider = el("input", "bzms-scale-slider");
+                slider.type = "range";
+                slider.min = "0.35";
+                slider.max = "1.20";
+                slider.step = "0.05";
+                slider.value = curScale.toFixed(2);
+                const valTxt = el("span", "bzms-scale-val", `${curScale.toFixed(2)}x`);
+                valTxt.classList.toggle("is-custom", Math.abs(curScale - 1.0) > 0.01);
+
+                const stop = (e) => e.stopPropagation();
+                scaleRow.addEventListener("pointerdown", stop);
+                scaleRow.addEventListener("click", stop);
+                slider.addEventListener("input", (e) => {
+                    e.stopPropagation();
+                    const v = Number(slider.value);
+                    valTxt.textContent = `${v.toFixed(2)}x`;
+                    valTxt.classList.toggle("is-custom", Math.abs(v - 1.0) > 0.01);
+                });
+                const commitScale = (v) => {
+                    const st = readState(this.selection);
+                    const nextScales = { ...(st.height_scales || {}) };
+                    const clamped = Math.round(Math.max(0.35, Math.min(1.2, v)) * 100) / 100;
+                    if (Math.abs(clamped - 1.0) <= 0.005) {
+                        delete nextScales[key];
+                    } else {
+                        nextScales[key] = clamped;
+                    }
+                    st.height_scales = nextScales;
+                    st.approval = "";
+                    writeState(this.selection, st);
+                    slider.value = clamped.toFixed(2);
+                    valTxt.textContent = `${clamped.toFixed(2)}x`;
+                    valTxt.classList.toggle("is-custom", Math.abs(clamped - 1.0) > 0.01);
+                };
+                slider.addEventListener("change", (e) => {
+                    e.stopPropagation();
+                    commitScale(Number(slider.value));
+                });
+                scaleRow.addEventListener("dblclick", (e) => {
+                    e.stopPropagation();
+                    commitScale(1.0);
+                });
+                scaleRow.append(scaleLabel, slider, valTxt);
+                card.append(scaleRow);
+            }
+            card.append(fileInput);
             this.cards.append(card);
         }
 

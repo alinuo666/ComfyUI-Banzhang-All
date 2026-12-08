@@ -1772,6 +1772,49 @@ app.registerExtension({
         composedWords,
         copySeg: copySegWords,
         claimSeg: claimSegWords,
+        /** 提交前安全收口编辑框未落地输入（仅当编辑器与目标段同身份，或其临时键已升级为 targetCid 时写回）。 */
+        flushEdit(targetCid, castNodeArg) {
+          if (edGlobal) st.global = edGlobal.getText();
+          if (!edReady || !edSeg) return false;
+          const tgt = String(targetCid || "");
+          const curText = edSeg.getText();
+          const shots = (castNodeArg?.properties?.gcast_project?.shots)
+            || (castProjectSafe()?.cast?.properties?.gcast_project?.shots) || [];
+          const sameTemp = !!(tgt && isRealCid(tgt) && isTempKey(edSegKey)
+            && Array.isArray(shots)
+            && shots.some((s) => s && String(s.clip || "") === tgt && s.id && tempKeyOf(s.id) === edSegKey));
+          if (sameTemp) {
+            const oldKey = edSegKey;
+            st.segs[tgt] = curText;
+            if (oldKey && oldKey !== tgt) delete st.segs[oldKey];
+            curKey = edSegKey = tgt;
+            if (!st.chain) st.chain = { name: "", clip: "", shot: "" };
+            st.chain.clip = tgt;
+            edSegDirty = false;
+            refreshSegChip();
+            const nm = projName();
+            if (nm) pushSegText(nm, tgt, curText, { allowEmpty: true, retryOnConflict: true });
+            commit();
+            return true;
+          }
+          if ((tgt && edSegKey && String(edSegKey) === tgt) || (!tgt && isTempKey(edSegKey))) {
+            if (edSegDirty || curText !== String(st.segs[edSegKey] || "")) {
+              st.segs[edSegKey] = curText;
+              edSegDirty = false;
+              const nm = projName();
+              if (nm && isRealCid(edSegKey)) {
+                pushSegText(nm, edSegKey, curText, { allowEmpty: true, retryOnConflict: true });
+              }
+              commit();
+              return true;
+            }
+            return false;
+          }
+          if (tgt && edSegKey && String(edSegKey) !== tgt) {
+            console.warn("[联动] 文案台编辑框停在 " + edSegKey + "，与本次提交段 " + tgt + " 不一致，跳过回写防串段");
+          }
+          return false;
+        },
         /* ---- 编译式渲染的只读快照（bz_prompt_build.js 用）----
            与 segWords 的差别就一条：**不读编辑器、不回写段表**。
            segWords 是给「实时预览」用的，它会把编辑框里的文本收口进 st.segs；

@@ -1,0 +1,3482 @@
+{
+  "id": "e0e2082e-ca0f-4bfc-95f3-c0707aafd8d2",
+  "revision": 0,
+  "last_node_id": 851,
+  "last_link_id": 1138,
+  "nodes": [
+    {
+      "id": 251,
+      "type": "VAELoader",
+      "pos": [
+        1440.4145545377362,
+        2770.526556353661
+      ],
+      "size": [
+        550.0981882040431,
+        59.28400725497613
+      ],
+      "flags": {
+        "disabled": false
+      },
+      "order": 0,
+      "mode": 0,
+      "inputs": [
+        {
+          "label": "vae名称",
+          "name": "vae_name",
+          "type": "COMBO",
+          "widget": {
+            "name": "vae_name"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "VAE",
+          "type": "VAE",
+          "links": [
+            359,
+            644,
+            846
+          ]
+        }
+      ],
+      "title": "音频VAE",
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.30.0",
+        "Node name for S&R": "VAELoader",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        }
+      },
+      "widgets_values": [
+        "minimax_h3_audio_vae_fp32.safetensors"
+      ],
+      "widgets_values_named": {
+        "vae_name": "minimax_h3_audio_vae_fp32.safetensors"
+      }
+    },
+    {
+      "id": 252,
+      "type": "VAELoader",
+      "pos": [
+        1441.3494814965675,
+        2657.1467775867577
+      ],
+      "size": [
+        550.0981882040431,
+        69.41191615651496
+      ],
+      "flags": {
+        "disabled": false
+      },
+      "order": 1,
+      "mode": 0,
+      "inputs": [
+        {
+          "label": "vae名称",
+          "name": "vae_name",
+          "type": "COMBO",
+          "widget": {
+            "name": "vae_name"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "VAE",
+          "type": "VAE",
+          "links": [
+            689,
+            692,
+            845,
+            1035
+          ]
+        }
+      ],
+      "title": "视频VAE",
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.29.0",
+        "Node name for S&R": "VAELoader",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        },
+        "models": [
+          {
+            "name": "minimax_h3_video_vae_fp16.safetensors",
+            "url": "https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/vae/minimax_h3_video_vae_fp16.safetensors",
+            "directory": "vae"
+          }
+        ]
+      },
+      "widgets_values": [
+        "minimax_h3_video_vae_int8_convrot.safetensors"
+      ],
+      "widgets_values_named": {
+        "vae_name": "minimax_h3_video_vae_int8_convrot.safetensors"
+      }
+    },
+    {
+      "id": 253,
+      "type": "ModelAttentionBackend",
+      "pos": [
+        2539.5868947537842,
+        2364.5497739223197
+      ],
+      "size": [
+        210,
+        58
+      ],
+      "flags": {},
+      "order": 16,
+      "mode": 0,
+      "inputs": [
+        {
+          "label": "模型",
+          "name": "model",
+          "type": "MODEL",
+          "link": 569
+        }
+      ],
+      "outputs": [
+        {
+          "label": "模型",
+          "name": "model",
+          "type": "MODEL",
+          "links": [
+            441
+          ]
+        }
+      ],
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.33.0",
+        "Node name for S&R": "ModelAttentionBackend",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        }
+      },
+      "widgets_values": [
+        "comfy kitchen attention"
+      ],
+      "widgets_values_named": {
+        "attention": "comfy kitchen attention"
+      }
+    },
+    {
+      "id": 254,
+      "type": "MiniMaxH3SigmaShift",
+      "pos": [
+        2778.7769476229946,
+        2364.5497739223197
+      ],
+      "size": [
+        210,
+        90
+      ],
+      "flags": {},
+      "order": 17,
+      "mode": 0,
+      "inputs": [
+        {
+          "label": "模型",
+          "name": "model",
+          "type": "MODEL",
+          "link": 441
+        },
+        {
+          "label": "shift_video",
+          "name": "shift_video",
+          "type": "FLOAT",
+          "widget": {
+            "name": "shift_video"
+          },
+          "link": null
+        },
+        {
+          "label": "shift_audio",
+          "name": "shift_audio",
+          "type": "FLOAT",
+          "widget": {
+            "name": "shift_audio"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "MODEL",
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            344
+          ]
+        }
+      ],
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.36.0",
+        "Node name for S&R": "MiniMaxH3SigmaShift",
+        "ue_properties": {
+          "widget_ue_connectable": {
+            "shift_video": true,
+            "shift_audio": true
+          },
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        }
+      },
+      "widgets_values": [
+        12,
+        3
+      ],
+      "widgets_values_named": {
+        "shift_video": 12,
+        "shift_audio": 3
+      }
+    },
+    {
+      "id": 256,
+      "type": "CLIPLoader",
+      "pos": [
+        1439.479627578905,
+        2500.5543215611838
+      ],
+      "size": [
+        550.0981882040431,
+        111.68966645635373
+      ],
+      "flags": {
+        "disabled": false
+      },
+      "order": 2,
+      "mode": 0,
+      "inputs": [
+        {
+          "label": "CLIP名称",
+          "name": "clip_name",
+          "type": "COMBO",
+          "widget": {
+            "name": "clip_name"
+          },
+          "link": null
+        },
+        {
+          "label": "类型",
+          "name": "type",
+          "type": "COMBO",
+          "widget": {
+            "name": "type"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "CLIP",
+          "name": "CLIP",
+          "type": "CLIP",
+          "links": [
+            1098
+          ]
+        }
+      ],
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.30.0",
+        "Node name for S&R": "CLIPLoader",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        },
+        "models": [
+          {
+            "name": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+            "url": "https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+            "directory": "text_encoders"
+          }
+        ]
+      },
+      "widgets_values": [
+        "MiniMax-h3\\qwen3vl_32b_h3_ultra_uncensored_heretic_w4a8_hq_convrot.safetensors",
+        "minimax",
+        "default"
+      ],
+      "widgets_values_named": {
+        "clip_name": "MiniMax-h3\\qwen3vl_32b_h3_ultra_uncensored_heretic_w4a8_hq_convrot.safetensors",
+        "type": "minimax",
+        "device": "default"
+      }
+    },
+    {
+      "id": 257,
+      "type": "CSGlideH3MediaRackCS",
+      "pos": [
+        2183.5395695482034,
+        2663.8348862202092
+      ],
+      "size": [
+        506.5220420057898,
+        866.1838182944539
+      ],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "参考素材",
+          "type": "H3_REFS",
+          "links": [
+            709
+          ]
+        },
+        {
+          "name": "参考音频",
+          "type": "AUDIO",
+          "links": []
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "CSGlideH3MediaRackCS",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        }
+      },
+      "widgets_values": [
+        "{\"slots\":{\"images\":[],\"videos\":[],\"audios\":[]},\"fps\":0,\"audio_out\":0,\"segs\":{\"clip_0001\":{\"slots\":{\"images\":[],\"videos\":[],\"audios\":[]},\"fps\":0,\"audio_out\":0}},\"cur\":\"clip_0001\",\"shared\":false,\"chain\":{\"name\":\"\",\"clip\":\"clip_0001\"}}",
+        ""
+      ],
+      "widgets_values_named": {
+        "rack_data": "{\"slots\":{\"images\":[],\"videos\":[],\"audios\":[]},\"fps\":0,\"audio_out\":0,\"segs\":{\"clip_0001\":{\"slots\":{\"images\":[],\"videos\":[],\"audios\":[]},\"fps\":0,\"audio_out\":0}},\"cur\":\"clip_0001\",\"shared\":false,\"chain\":{\"name\":\"\",\"clip\":\"clip_0001\"}}",
+        "gmr_ui": ""
+      }
+    },
+    {
+      "id": 258,
+      "type": "UNETLoader",
+      "pos": [
+        1439.5270082631798,
+        2364.5497739223197
+      ],
+      "size": [
+        550.0981882040431,
+        93.9065389461366
+      ],
+      "flags": {
+        "disabled": false
+      },
+      "order": 4,
+      "mode": 0,
+      "inputs": [
+        {
+          "label": "UNET名称",
+          "name": "unet_name",
+          "type": "COMBO",
+          "widget": {
+            "name": "unet_name"
+          },
+          "link": null
+        },
+        {
+          "label": "剪枝类型",
+          "name": "weight_dtype",
+          "type": "COMBO",
+          "widget": {
+            "name": "weight_dtype"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "模型",
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            1040
+          ]
+        }
+      ],
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.30.0",
+        "Node name for S&R": "UNETLoader",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        }
+      },
+      "widgets_values": [
+        "MiniMax-H3\\minimax_h3_hybrid_fl2va_ref2va_b25-49.safetensors",
+        "default"
+      ],
+      "widgets_values_named": {
+        "unet_name": "MiniMax-H3\\minimax_h3_hybrid_fl2va_ref2va_b25-49.safetensors",
+        "weight_dtype": "default"
+      }
+    },
+    {
+      "id": 259,
+      "type": "Note",
+      "pos": [
+        2587.9217917486512,
+        3614.990961569392
+      ],
+      "size": [
+        357.1299774605559,
+        183.21562734785857
+      ],
+      "flags": {},
+      "order": 5,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "title": "角色替换",
+      "properties": {
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        }
+      },
+      "widgets_values": [
+        "仅将<视频1>中的角色替换为<图片1>中的角色，同时保留<图片1>角色的身份、服饰以及<图片1>的艺术风格。需保持<视频1>的摄像机角度、背景、光线、物体以及所有其他人物不变，还需让<图片1>的位置、比例、姿势和动作与<视频1>一致。"
+      ],
+      "widgets_values_named": {
+        "text": "仅将<视频1>中的角色替换为<图片1>中的角色，同时保留<图片1>角色的身份、服饰以及<图片1>的艺术风格。需保持<视频1>的摄像机角度、背景、光线、物体以及所有其他人物不变，还需让<图片1>的位置、比例、姿势和动作与<视频1>一致。"
+      },
+      "color": "#c09430",
+      "bgcolor": "rgba(24,24,27,.9)"
+    },
+    {
+      "id": 260,
+      "type": "Note",
+      "pos": [
+        2199.0298506485065,
+        3614.990961569392
+      ],
+      "size": [
+        357.1299774605559,
+        183.21562734785857
+      ],
+      "flags": {},
+      "order": 6,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "title": "高清上色修复",
+      "properties": {
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        }
+      },
+      "widgets_values": [
+        "仅将<@视频1>还原成高清彩色视频,保持原始画面场景和角色不变,并去除字幕"
+      ],
+      "widgets_values_named": {
+        "text": "仅将<@视频1>还原成高清彩色视频,保持原始画面场景和角色不变,并去除字幕"
+      },
+      "color": "#c09430",
+      "bgcolor": "rgba(24,24,27,.9)"
+    },
+    {
+      "id": 262,
+      "type": "BanZhang_LoRA_VramSafe",
+      "pos": [
+        3016.7643349049335,
+        2364.5497739223197
+      ],
+      "size": [
+        396.29683575446495,
+        152
+      ],
+      "flags": {},
+      "order": 18,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "模型",
+          "type": "MODEL",
+          "link": 344
+        }
+      ],
+      "outputs": [
+        {
+          "name": "模型",
+          "type": "MODEL",
+          "links": [
+            874,
+            1136,
+            1137
+          ]
+        }
+      ],
+      "title": "一采lora",
+      "properties": {
+        "Node name for S&R": "BanZhang_LoRA_VramSafe",
+        "banzhang_lora_rows": "[{\"on\":true,\"file\":\"MiniMax-H3/4步电影高清化-v16.safetensors\",\"strength\":1,\"note\":\"\"}]",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        }
+      },
+      "widgets_values": [
+        "",
+        "[{\"on\":true,\"file\":\"MiniMax-H3/4步电影高清化-v16.safetensors\",\"strength\":1,\"note\":\"\"}]",
+        ""
+      ],
+      "widgets_values_named": {
+        "lora面板": "",
+        "LoRA配置": "[{\"on\":true,\"file\":\"MiniMax-H3/4步电影高清化-v16.safetensors\",\"strength\":1,\"note\":\"\"}]",
+        "模型强度": ""
+      }
+    },
+    {
+      "id": 264,
+      "type": "BanZhang_VRAM_Guard",
+      "pos": [
+        2039.0451051873315,
+        2364.5497739223197
+      ],
+      "size": [
+        224.7356721713113,
+        58
+      ],
+      "flags": {},
+      "order": 14,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "🔣 任意输入",
+          "shape": 7,
+          "type": "*",
+          "link": 1040
+        }
+      ],
+      "outputs": [
+        {
+          "name": "⚡ 智能输出",
+          "type": "*",
+          "links": [
+            568
+          ]
+        }
+      ],
+      "title": "🛡️ 显存守卫",
+      "properties": {
+        "Node name for S&R": "BanZhang_VRAM_Guard",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        }
+      },
+      "widgets_values": [
+        0.2
+      ],
+      "widgets_values_named": {
+        "预留容量_GB": 0.2
+      }
+    },
+    {
+      "id": 270,
+      "type": "ConditioningZeroOut",
+      "pos": [
+        4439.179168481046,
+        2474.1762831072965
+      ],
+      "size": [
+        140,
+        26
+      ],
+      "flags": {
+        "disabled": false,
+        "collapsed": true
+      },
+      "order": 22,
+      "mode": 0,
+      "inputs": [
+        {
+          "label": "条件",
+          "name": "conditioning",
+          "type": "CONDITIONING",
+          "link": 852
+        }
+      ],
+      "outputs": [
+        {
+          "label": "条件",
+          "name": "CONDITIONING",
+          "type": "CONDITIONING",
+          "links": [
+            362
+          ]
+        }
+      ],
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.36.0",
+        "Node name for S&R": "ConditioningZeroOut",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        }
+      }
+    },
+    {
+      "id": 276,
+      "type": "VAEDecodeAudio",
+      "pos": [
+        4955.725939646524,
+        2642.1752282918037
+      ],
+      "size": [
+        150.6763671875,
+        52.081544833697535
+      ],
+      "flags": {
+        "collapsed": false,
+        "disabled": false
+      },
+      "order": 24,
+      "mode": 0,
+      "inputs": [
+        {
+          "label": "Latent",
+          "name": "samples",
+          "type": "LATENT",
+          "link": 887
+        },
+        {
+          "label": "VAE 解码器",
+          "name": "vae",
+          "type": "VAE",
+          "link": 359
+        }
+      ],
+      "outputs": [
+        {
+          "label": "音频",
+          "name": "AUDIO",
+          "type": "AUDIO",
+          "links": [
+            638
+          ]
+        }
+      ],
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.29.0",
+        "Node name for S&R": "VAEDecodeAudio",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        }
+      }
+    },
+    {
+      "id": 277,
+      "type": "KSampler",
+      "pos": [
+        4646.6903156045255,
+        2486.8260124303315
+      ],
+      "size": [
+        257.4982313374435,
+        282
+      ],
+      "flags": {
+        "disabled": false
+      },
+      "order": 23,
+      "mode": 0,
+      "inputs": [
+        {
+          "label": "模型",
+          "name": "model",
+          "type": "MODEL",
+          "link": 1074
+        },
+        {
+          "label": "正面提示词",
+          "name": "positive",
+          "type": "CONDITIONING",
+          "link": 853
+        },
+        {
+          "label": "负面提示词",
+          "name": "negative",
+          "type": "CONDITIONING",
+          "link": 362
+        },
+        {
+          "label": "Latent",
+          "name": "latent_image",
+          "type": "LATENT",
+          "link": 850
+        },
+        {
+          "name": "sigmas",
+          "shape": 7,
+          "type": "SIGMAS",
+          "link": 1135
+        },
+        {
+          "label": "随机种",
+          "name": "seed",
+          "type": "INT",
+          "widget": {
+            "name": "seed"
+          },
+          "link": null
+        },
+        {
+          "label": "步数",
+          "name": "steps",
+          "type": "INT",
+          "widget": {
+            "name": "steps"
+          },
+          "link": null
+        },
+        {
+          "label": "CFG",
+          "name": "cfg",
+          "type": "FLOAT",
+          "widget": {
+            "name": "cfg"
+          },
+          "link": null
+        },
+        {
+          "label": "采样器",
+          "name": "sampler_name",
+          "type": "COMBO",
+          "widget": {
+            "name": "sampler_name"
+          },
+          "link": null
+        },
+        {
+          "label": "调度器",
+          "name": "scheduler",
+          "type": "COMBO",
+          "widget": {
+            "name": "scheduler"
+          },
+          "link": null
+        },
+        {
+          "label": "降噪",
+          "name": "denoise",
+          "type": "FLOAT",
+          "widget": {
+            "name": "denoise"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "Latent",
+          "name": "LATENT",
+          "type": "LATENT",
+          "links": [
+            887,
+            888,
+            1104
+          ]
+        }
+      ],
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.30.0",
+        "Node name for S&R": "KSampler",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        }
+      },
+      "widgets_values": [
+        3,
+        "fixed",
+        4,
+        1,
+        "lcm",
+        "beta",
+        1
+      ],
+      "widgets_values_named": {
+        "seed": 3,
+        "control_after_generate": "fixed",
+        "steps": 4,
+        "cfg": 1,
+        "sampler_name": "lcm",
+        "scheduler": "beta",
+        "denoise": 1
+      }
+    },
+    {
+      "id": 282,
+      "type": "ManualSigmas",
+      "pos": [
+        6059.183028107482,
+        2463.1216783509694
+      ],
+      "size": [
+        212.29194416375321,
+        62.58388832750643
+      ],
+      "flags": {
+        "disabled": false
+      },
+      "order": 7,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "SIGMAS",
+          "type": "SIGMAS",
+          "links": [
+            1053
+          ]
+        }
+      ],
+      "title": "自定义Sigmas，3步",
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.33.0",
+        "Node name for S&R": "ManualSigmas",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        }
+      },
+      "widgets_values": [
+        "0.636,0.318,0.000"
+      ],
+      "widgets_values_named": {
+        "sigmas": "0.636,0.318,0.000"
+      }
+    },
+    {
+      "id": 341,
+      "type": "BanZhang_VRAM_Cleaner",
+      "pos": [
+        6557.8923639550285,
+        2478.891624872361
+      ],
+      "size": [
+        210,
+        82
+      ],
+      "flags": {
+        "disabled": false
+      },
+      "order": 32,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "入口",
+          "shape": 7,
+          "type": "*",
+          "link": 890
+        }
+      ],
+      "outputs": [
+        {
+          "name": "出口",
+          "type": "*",
+          "links": [
+            648,
+            688
+          ]
+        }
+      ],
+      "title": "系统净化",
+      "properties": {
+        "Node name for S&R": "BanZhang_VRAM_Cleaner",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        }
+      },
+      "widgets_values": [
+        true,
+        true
+      ],
+      "widgets_values_named": {
+        "卸载模型": true,
+        "清理缓存": true
+      }
+    },
+    {
+      "id": 391,
+      "type": "BanZhang_MMH3_Upscale",
+      "pos": [
+        6319.8786614191185,
+        2470.979082806366
+      ],
+      "size": [
+        218.02180457313443,
+        338.0297623611368
+      ],
+      "flags": {
+        "disabled": false
+      },
+      "order": 31,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "模型",
+          "type": "MODEL",
+          "link": 1136
+        },
+        {
+          "name": "条件",
+          "type": "CONDITIONING",
+          "link": 862
+        },
+        {
+          "name": "潜空间",
+          "type": "LATENT",
+          "link": 1114
+        },
+        {
+          "name": "sigmas",
+          "shape": 7,
+          "type": "SIGMAS",
+          "link": 1053
+        },
+        {
+          "name": "放大参数",
+          "shape": 7,
+          "type": "H3_UPSCALE_PARAM",
+          "link": 542
+        },
+        {
+          "name": "空间分块参数",
+          "shape": 7,
+          "type": "H3_SPATIAL_PARAM",
+          "link": null
+        },
+        {
+          "name": "时间分块参数",
+          "shape": 7,
+          "type": "H3_TEMPORAL_PARAM",
+          "link": 605
+        }
+      ],
+      "outputs": [
+        {
+          "name": "潜空间",
+          "type": "LATENT",
+          "links": [
+            890
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "BanZhang_MMH3_Upscale",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        }
+      },
+      "widgets_values": [
+        0,
+        "fixed",
+        "euler",
+        "beta",
+        2,
+        0.5
+      ],
+      "widgets_values_named": {
+        "随机种子": 0,
+        "control_after_generate": "fixed",
+        "采样器": "euler",
+        "调度器": "beta",
+        "步数": 2,
+        "去噪强度": 0.5
+      }
+    },
+    {
+      "id": 393,
+      "type": "BanZhang_MMH3_UpscaleParams",
+      "pos": [
+        6059.593814819405,
+        2583.8864561339465
+      ],
+      "size": [
+        228.75227043070663,
+        208.88233085548563
+      ],
+      "flags": {
+        "disabled": false
+      },
+      "order": 28,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "🔗 顺序等待",
+          "shape": 7,
+          "type": "*",
+          "link": 1105
+        }
+      ],
+      "outputs": [
+        {
+          "name": "放大参数",
+          "type": "H3_UPSCALE_PARAM",
+          "links": [
+            542
+          ]
+        },
+        {
+          "name": "空间分块参数",
+          "type": "H3_SPATIAL_PARAM",
+          "links": []
+        },
+        {
+          "name": "时间分块参数",
+          "type": "H3_TEMPORAL_PARAM",
+          "links": [
+            605
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "BanZhang_MMH3_UpscaleParams",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        }
+      },
+      "widgets_values": [
+        "minimax_h3_latent_upscaler_3d_bf16.safetensors",
+        1.5,
+        "12 GB",
+        124,
+        22
+      ],
+      "widgets_values_named": {
+        "放大模型": "minimax_h3_latent_upscaler_3d_bf16.safetensors",
+        "放大倍数": 1.5,
+        "显存预设": "12 GB",
+        "每块帧数": 124,
+        "重叠帧数": 22
+      }
+    },
+    {
+      "id": 398,
+      "type": "BanZhang_H3MemoryOptimizer",
+      "pos": [
+        2293.1476701329125,
+        2364.5497739223197
+      ],
+      "size": [
+        210,
+        82
+      ],
+      "flags": {},
+      "order": 15,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "模型",
+          "type": "MODEL",
+          "link": 568
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            569
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "BanZhang_H3MemoryOptimizer",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        }
+      },
+      "widgets_values": [
+        "② 轻度（省一点，画面完全不变）",
+        1,
+        4096,
+        1,
+        "⚖️ 均衡推荐（省85%·稳速）"
+      ],
+      "widgets_values_named": {
+        "省显存档位": "② 轻度（省一点，画面完全不变）",
+        "前馈分块": 1,
+        "分块触发长度": 4096,
+        "注意力头分组": 1,
+        "SLA加速档位": "⚖️ 均衡推荐（省85%·稳速）"
+      }
+    },
+    {
+      "id": 431,
+      "type": "BanZhang_SelfLiftMultiStage",
+      "pos": [
+        4372.91311550935,
+        2521.545457885358
+      ],
+      "size": [
+        216.77542410517526,
+        210.33599264381974
+      ],
+      "flags": {},
+      "order": 21,
+      "mode": 4,
+      "inputs": [
+        {
+          "name": "模型",
+          "type": "MODEL",
+          "link": 858
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": []
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "BanZhang_SelfLiftMultiStage"
+      },
+      "widgets_values": [
+        "2,2",
+        "2",
+        "minimax_h3_latent_upscaler_3d_bf16.safetensors",
+        "关（整幅收尾）",
+        "开（用下面两个参数）",
+        107,
+        22
+      ],
+      "widgets_values_named": {
+        "分段步数": "2,2",
+        "级间倍率": "2",
+        "latent放大模型": "minimax_h3_latent_upscaler_3d_bf16.safetensors",
+        "满分辨率分块": "关（整幅收尾）",
+        "时间分块": "开（用下面两个参数）",
+        "每块帧数": 107,
+        "重叠帧数": 22
+      }
+    },
+    {
+      "id": 467,
+      "type": "banzhangVideoCombine",
+      "pos": [
+        5159.7012401059865,
+        2495.0899570413058
+      ],
+      "size": [
+        525.5517742585262,
+        419
+      ],
+      "flags": {
+        "disabled": false
+      },
+      "order": 26,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "🖼️ 图像",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": 691
+        },
+        {
+          "name": "🎬 视频文件",
+          "shape": 7,
+          "type": "VIDEO",
+          "link": null
+        },
+        {
+          "name": "🎵 音频",
+          "shape": 7,
+          "type": "AUDIO",
+          "link": 638
+        }
+      ],
+      "outputs": [
+        {
+          "name": "🖼️ 图像透传",
+          "type": "IMAGE",
+          "links": [
+            1069
+          ]
+        },
+        {
+          "name": "📹 视频对象",
+          "type": "VIDEO",
+          "links": null
+        },
+        {
+          "name": "🎵 音频透传",
+          "type": "AUDIO",
+          "links": [
+            1105
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "banzhangVideoCombine",
+        "painter_output_cache": {
+          "filename": "一采_N467_0386.mp4",
+          "subfolder": "",
+          "type": "output",
+          "abs_path": "",
+          "src_path": "K:\\ComfyUI_windows_portable\\ComfyUI\\output\\一采_N467_0386.mp4",
+          "fps": 24,
+          "frame_count": 379,
+          "bz_name": "未命名工程 6",
+          "bz_cid": "clip_0003",
+          "bz_role": "segment",
+          "bz_why": "上游 #492 BanZhang_H3VAEDecodeFast 是 VAE 解码",
+          "bz_stage": "s1",
+          "bz_stage_why": "解码 #492 的 latent 上游终极放大个数判定 → s1",
+          "bz_arch": "",
+          "bz_arch_on": false,
+          "bz_arch_why": "存档节点已并入 VAE 快速解码，改按阶段认片",
+          "metadata": {
+            "kind": "video",
+            "width": 1024,
+            "height": 576,
+            "duration": 15.791666666666666,
+            "fps": 24,
+            "frame_count": 379
+          }
+        },
+        "detail_info_cache": "━━━━━━━━━━━━━━━━━━━━━━\n📂 文件名称 : 一采_N467_0386.mp4\n📏 物理尺寸 : 1024 x 576\n🎞️ 总帧数量 : 379 帧\n⏱️ 播放时长 : 15.8 秒\n📉 视频帧率 : 24 FPS\n💾 文件体积 : 15.34 MB\n📼 编码格式 : MP4\n⚙️ 编码档位 : GPU 高画质\n━━━━━━━━━━━━━━━━━━━━━━\n✅ 输出路径 : K:\\ComfyUI_windows_portable\\ComfyUI\\output\\一采_N467_0386.mp4\n🎵 音频(源 15.8s)已按画面 15.8s 截断尾部\n━━━━━━━━━━━━━━━━━━━━━━",
+        "bz_info_fields": 11,
+        "bz_info_has_path": true,
+        "bz_et_cumulative_time": "4分14秒",
+        "bz_video_only": true,
+        "bz_node_w": 526,
+        "bz_painter_fps": 24,
+        "bz_painter_frames": 379
+      },
+      "widgets_values": [
+        24,
+        "MP4 (H264/通用)",
+        "一采",
+        true,
+        "一采.mp3",
+        true,
+        "",
+        ""
+      ],
+      "widgets_values_named": {
+        "⏱️ 帧率": 24,
+        "📼 视频格式": "MP4 (H264/通用)",
+        "🏷️ 文件前缀": "一采",
+        "💾 保存元数据": true,
+        "🔔 提示音文件": "一采.mp3",
+        "🧹 出片后自动净化": true,
+        "📂 自定义保存路径": "",
+        "painter_preview": ""
+      }
+    },
+    {
+      "id": 468,
+      "type": "banzhangVideoCombine",
+      "pos": [
+        7018.998487532664,
+        2476.0161012180747
+      ],
+      "size": [
+        515.5426335836692,
+        413
+      ],
+      "flags": {
+        "disabled": false
+      },
+      "order": 35,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "🖼️ 图像",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": 687
+        },
+        {
+          "name": "🎬 视频文件",
+          "shape": 7,
+          "type": "VIDEO",
+          "link": null
+        },
+        {
+          "name": "🎵 音频",
+          "shape": 7,
+          "type": "AUDIO",
+          "link": 642
+        }
+      ],
+      "outputs": [
+        {
+          "name": "🖼️ 图像透传",
+          "type": "IMAGE",
+          "links": []
+        },
+        {
+          "name": "📹 视频对象",
+          "type": "VIDEO",
+          "links": [
+            1078
+          ]
+        },
+        {
+          "name": "🎵 音频透传",
+          "type": "AUDIO",
+          "links": []
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "banzhangVideoCombine",
+        "bz_node_w": 516,
+        "painter_output_cache": {
+          "filename": "二采_N468_0108.mp4",
+          "subfolder": "",
+          "type": "output",
+          "abs_path": "",
+          "src_path": "K:\\ComfyUI_windows_portable\\ComfyUI\\output\\二采_N468_0108.mp4",
+          "fps": 24,
+          "frame_count": 243,
+          "bz_name": "未命名工程 4",
+          "bz_cid": "clip_0003",
+          "bz_role": "whole",
+          "bz_why": "整片潜空间加工结果，不归入单段时间轴",
+          "bz_stage": "",
+          "bz_stage_why": "整片不占用单段阶段档",
+          "bz_arch": "",
+          "bz_arch_on": false,
+          "bz_arch_why": "存档节点已并入 VAE 快速解码，改按阶段认片",
+          "metadata": {
+            "kind": "video",
+            "width": 1344,
+            "height": 768,
+            "duration": 10.125,
+            "fps": 24,
+            "frame_count": 243
+          }
+        },
+        "detail_info_cache": "━━━━━━━━━━━━━━━━━━━━━━\n📂 文件名称 : 二采_N468_0108.mp4\n📏 物理尺寸 : 1344 x 768\n🎞️ 总帧数量 : 243 帧\n⏱️ 播放时长 : 10.1 秒\n📉 视频帧率 : 24 FPS\n💾 文件体积 : 11.96 MB\n📼 编码格式 : MP4\n⚙️ 编码档位 : GPU 高画质\n━━━━━━━━━━━━━━━━━━━━━━\n✅ 输出路径 : K:\\ComfyUI_windows_portable\\ComfyUI\\output\\二采_N468_0108.mp4\n━━━━━━━━━━━━━━━━━━━━━━",
+        "bz_info_fields": 10,
+        "bz_info_has_path": true,
+        "bz_et_cumulative_time": "3分59秒",
+        "bz_video_only": true,
+        "bz_painter_fps": 24,
+        "bz_painter_frames": 243
+      },
+      "widgets_values": [
+        24,
+        "MP4 (H264/通用)",
+        "二采",
+        true,
+        "二采.mp3",
+        true,
+        "",
+        ""
+      ],
+      "widgets_values_named": {
+        "⏱️ 帧率": 24,
+        "📼 视频格式": "MP4 (H264/通用)",
+        "🏷️ 文件前缀": "二采",
+        "💾 保存元数据": true,
+        "🔔 提示音文件": "二采.mp3",
+        "🧹 出片后自动净化": true,
+        "📂 自定义保存路径": "",
+        "painter_preview": ""
+      }
+    },
+    {
+      "id": 469,
+      "type": "VAEDecodeAudio",
+      "pos": [
+        6803.759495007919,
+        2638.818201612433
+      ],
+      "size": [
+        150.6763671875,
+        47.246598458682
+      ],
+      "flags": {
+        "collapsed": false,
+        "disabled": false
+      },
+      "order": 33,
+      "mode": 0,
+      "inputs": [
+        {
+          "label": "Latent",
+          "name": "samples",
+          "type": "LATENT",
+          "link": 648
+        },
+        {
+          "label": "VAE 解码器",
+          "name": "vae",
+          "type": "VAE",
+          "link": 644
+        }
+      ],
+      "outputs": [
+        {
+          "label": "音频",
+          "name": "AUDIO",
+          "type": "AUDIO",
+          "links": [
+            642
+          ]
+        }
+      ],
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.29.0",
+        "Node name for S&R": "VAEDecodeAudio",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        }
+      }
+    },
+    {
+      "id": 491,
+      "type": "BanZhang_H3VAEDecodeFast",
+      "pos": [
+        6793.799642018045,
+        2476.0161012180747
+      ],
+      "size": [
+        210,
+        102
+      ],
+      "flags": {
+        "disabled": false
+      },
+      "order": 34,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": 689
+        },
+        {
+          "name": "潜空间",
+          "type": "LATENT",
+          "link": 688
+        }
+      ],
+      "outputs": [
+        {
+          "name": "图像",
+          "type": "IMAGE",
+          "links": [
+            687
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "BanZhang_H3VAEDecodeFast"
+      },
+      "widgets_values": [
+        "开",
+        "开"
+      ],
+      "widgets_values_named": {
+        "时间分块": "开",
+        "帧流模式": "开"
+      }
+    },
+    {
+      "id": 492,
+      "type": "BanZhang_H3VAEDecodeFast",
+      "pos": [
+        4933.307697542447,
+        2495.0899570413058
+      ],
+      "size": [
+        210,
+        102
+      ],
+      "flags": {
+        "disabled": false
+      },
+      "order": 25,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": 692
+        },
+        {
+          "name": "潜空间",
+          "type": "LATENT",
+          "link": 888
+        }
+      ],
+      "outputs": [
+        {
+          "name": "图像",
+          "type": "IMAGE",
+          "links": [
+            691
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "BanZhang_H3VAEDecodeFast"
+      },
+      "widgets_values": [
+        "关",
+        "关"
+      ],
+      "widgets_values_named": {
+        "时间分块": "关",
+        "帧流模式": "关"
+      }
+    },
+    {
+      "id": 497,
+      "type": "ManualSigmas",
+      "pos": [
+        4364.234150939027,
+        2788.3867754016755
+      ],
+      "size": [
+        241.77458588630634,
+        58
+      ],
+      "flags": {
+        "disabled": false
+      },
+      "order": 8,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "SIGMAS",
+          "type": "SIGMAS",
+          "links": []
+        }
+      ],
+      "title": "6步pika必用",
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.42.0",
+        "Node name for S&R": "ManualSigmas"
+      },
+      "widgets_values": [
+        "1.0, 0.972973, 0.923077, 0.8, 0.571429, 0.333333, 0.0"
+      ],
+      "widgets_values_named": {
+        "sigmas": "1.0, 0.972973, 0.923077, 0.8, 0.571429, 0.333333, 0.0"
+      }
+    },
+    {
+      "id": 507,
+      "type": "CSGlideDeskCS",
+      "pos": [
+        2698.9511081600144,
+        2663.8485877574685
+      ],
+      "size": [
+        561.0539017654974,
+        866.1838182944539
+      ],
+      "flags": {},
+      "order": 13,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "参考素材",
+          "shape": 7,
+          "type": "H3_REFS",
+          "link": 709
+        },
+        {
+          "name": "外接提示词",
+          "shape": 7,
+          "type": "STRING",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "参考素材",
+          "type": "H3_REFS",
+          "links": [
+            847
+          ]
+        },
+        {
+          "name": "提示词",
+          "type": "STRING",
+          "links": [
+            848
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "CSGlideDeskCS"
+      },
+      "widgets_values": [
+        "{\"chain\":{\"name\":\"未命名工程 14\",\"clip\":\"clip_0001\",\"shot\":\"k1hseqk\"},\"global\":\"\",\"segs\":{\"__new__k1hseqk\":\"\"},\"alias\":false,\"presets\":[\"镜头缓慢推进，主体保持在画面中央\",\"手持感轻微晃动，环境光偏冷\",\"固定机位，人物从画面左侧入画\"],\"rewrite_system\":\"\",\"rewrite_model\":\"\"}",
+        ""
+      ],
+      "widgets_values_named": {
+        "desk_data": "{\"chain\":{\"name\":\"未命名工程 14\",\"clip\":\"clip_0001\",\"shot\":\"k1hseqk\"},\"global\":\"\",\"segs\":{\"__new__k1hseqk\":\"\"},\"alias\":false,\"presets\":[\"镜头缓慢推进，主体保持在画面中央\",\"手持感轻微晃动，环境光偏冷\",\"固定机位，人物从画面左侧入画\"],\"rewrite_system\":\"\",\"rewrite_model\":\"\"}",
+        "desk_ui": ""
+      }
+    },
+    {
+      "id": 558,
+      "type": "banzhangVideoCombine",
+      "pos": [
+        8512.616123569385,
+        2496.0161012180747
+      ],
+      "size": [
+        525.5517742585262,
+        419
+      ],
+      "flags": {
+        "disabled": false
+      },
+      "order": 39,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "🖼️ 图像",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": null
+        },
+        {
+          "name": "🎬 视频文件",
+          "shape": 7,
+          "type": "VIDEO",
+          "link": 913
+        },
+        {
+          "name": "🎵 音频",
+          "shape": 7,
+          "type": "AUDIO",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "🖼️ 图像透传",
+          "type": "IMAGE",
+          "links": []
+        },
+        {
+          "name": "📹 视频对象",
+          "type": "VIDEO",
+          "links": []
+        },
+        {
+          "name": "🎵 音频透传",
+          "type": "AUDIO",
+          "links": []
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "banzhangVideoCombine",
+        "painter_output_cache": {
+          "filename": "三采_N558_0048.mp4",
+          "subfolder": "",
+          "type": "output",
+          "abs_path": "",
+          "src_path": "K:\\ComfyUI_windows_portable\\ComfyUI\\output\\三采_N558_0048.mp4",
+          "fps": 24,
+          "frame_count": 362,
+          "bz_name": "未命名工程 10",
+          "bz_cid": "clip_0001",
+          "bz_role": "segment",
+          "bz_why": "阶段拓扑选中的视频分支",
+          "bz_stage": "s3",
+          "bz_stage_why": "视频阶段共用三采档",
+          "bz_arch": "",
+          "bz_arch_on": false,
+          "bz_arch_why": "存档节点已并入 VAE 快速解码，改按阶段认片",
+          "metadata": {
+            "kind": "video",
+            "width": 3072,
+            "height": 1728,
+            "duration": 15.083333333333334,
+            "fps": 24,
+            "frame_count": 362
+          }
+        },
+        "detail_info_cache": "━━━━━━━━━━━━━━━━━━━━━━\n📂 文件名称 : 三采_N558_0048.mp4\n📏 物理尺寸 : 3072 x 1728\n🎞️ 总帧数量 : 362 帧\n⏱️ 播放时长 : 15.1 秒\n📉 视频帧率 : 24 FPS\n💾 文件体积 : 108.15 MB\n📼 编码格式 : MP4 (成品)\n━━━━━━━━━━━━━━━━━━━━━━\n✅ 输出路径 : K:\\ComfyUI_windows_portable\\ComfyUI\\output\\三采_N558_0048.mp4\n━━━━━━━━━━━━━━━━━━━━━━",
+        "bz_info_fields": 9,
+        "bz_info_has_path": true,
+        "bz_et_cumulative_time": "12分29秒",
+        "bz_video_only": true,
+        "bz_node_w": 526,
+        "bz_painter_fps": 24,
+        "bz_painter_frames": 362
+      },
+      "widgets_values": [
+        24,
+        "MP4 (H264/通用)",
+        "三采",
+        true,
+        "三采.mp3",
+        true,
+        "",
+        ""
+      ],
+      "widgets_values_named": {
+        "⏱️ 帧率": 24,
+        "📼 视频格式": "MP4 (H264/通用)",
+        "🏷️ 文件前缀": "三采",
+        "💾 保存元数据": true,
+        "🔔 提示音文件": "三采.mp3",
+        "🧹 出片后自动净化": true,
+        "📂 自定义保存路径": "",
+        "painter_preview": ""
+      }
+    },
+    {
+      "id": 592,
+      "type": "CSGlideCastCS",
+      "pos": [
+        3281.3388386185757,
+        2612.353166286123
+      ],
+      "size": [
+        1074.3961160418185,
+        1279
+      ],
+      "flags": {},
+      "order": 20,
+      "mode": 0,
+      "inputs": [
+        {
+          "label": "模型",
+          "name": "model",
+          "type": "MODEL",
+          "link": 1095
+        },
+        {
+          "label": "CLIP",
+          "name": "clip",
+          "type": "CLIP",
+          "link": 1098
+        },
+        {
+          "label": "视频VAE",
+          "name": "vae",
+          "type": "VAE",
+          "link": 845
+        },
+        {
+          "label": "音频VAE",
+          "name": "audio_vae",
+          "shape": 7,
+          "type": "VAE",
+          "link": 846
+        },
+        {
+          "label": "首帧",
+          "name": "first_frame",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": null
+        },
+        {
+          "label": "尾帧",
+          "name": "last_frame",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": null
+        },
+        {
+          "label": "参考素材",
+          "name": "refs",
+          "shape": 7,
+          "type": "H3_REFS",
+          "link": 847
+        },
+        {
+          "label": "外接提示词",
+          "name": "prompt_text",
+          "shape": 7,
+          "type": "STRING",
+          "link": 848
+        },
+        {
+          "label": "🎛️ 外接导演配置",
+          "name": "h3_override",
+          "shape": 7,
+          "type": "STRING",
+          "link": null
+        },
+        {
+          "label": "H3数据",
+          "name": "h3_data",
+          "type": "STRING",
+          "widget": {
+            "name": "h3_data"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "模型",
+          "name": "模型",
+          "type": "MODEL",
+          "links": [
+            858,
+            1074
+          ]
+        },
+        {
+          "name": "正面条件",
+          "type": "CONDITIONING",
+          "links": [
+            852,
+            853,
+            1084
+          ]
+        },
+        {
+          "name": "正面条件·二采三采",
+          "type": "CONDITIONING",
+          "links": [
+            862
+          ]
+        },
+        {
+          "name": "潜空间",
+          "type": "LATENT",
+          "links": [
+            850
+          ]
+        },
+        {
+          "name": "总帧数",
+          "type": "INT",
+          "links": []
+        },
+        {
+          "name": "秒数",
+          "type": "FLOAT",
+          "links": null
+        },
+        {
+          "name": "重叠帧",
+          "type": "INT",
+          "links": null
+        },
+        {
+          "label": "整片·自动",
+          "name": "整片",
+          "type": "VIDEO",
+          "links": []
+        },
+        {
+          "label": "📥 本段一采潜空间",
+          "name": "本段一采潜空间",
+          "type": "LATENT",
+          "links": []
+        },
+        {
+          "label": "📥 本段二采潜空间",
+          "name": "本段二采潜空间",
+          "type": "LATENT",
+          "links": []
+        },
+        {
+          "label": "📥 本段二采视频",
+          "name": "本段二采视频",
+          "type": "VIDEO",
+          "links": null
+        },
+        {
+          "label": "📥 本段二采视频",
+          "name": "下游潜空间",
+          "type": "LATENT",
+          "links": []
+        },
+        {
+          "label": "",
+          "name": "下游视频",
+          "type": "VIDEO",
+          "links": null
+        },
+        {
+          "label": "🧬 整片潜空间",
+          "name": "whole_film_latent",
+          "type": "LATENT",
+          "links": [
+            1115
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "CSGlideCastCS",
+        "gcast_project": {
+          "name": "未命名工程 14",
+          "shots": [
+            {
+              "id": "k1hseqk",
+              "name": "",
+              "state": {
+                "mode": "ref2va",
+                "width": 576,
+                "height": 320,
+                "ratio": "16:9",
+                "length": 243,
+                "pin_head": 0,
+                "pin_tail": 0,
+                "ref_image_size": "match",
+                "ref_video_size": "768",
+                "ref_video_fps": 24,
+                "ref_scale_hd": 1,
+                "pace": 2.5,
+                "prompt": "",
+                "slots": {
+                  "first": {},
+                  "last": {},
+                  "images": [
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    {}
+                  ],
+                  "videos": [
+                    {},
+                    {},
+                    {}
+                  ],
+                  "audios": [
+                    {},
+                    {},
+                    {}
+                  ]
+                },
+                "cont": {
+                  "mode": "latent"
+                },
+                "push_whole": false,
+                "chain": {
+                  "name": "",
+                  "clip": "",
+                  "shot": "k1hseqk"
+                },
+                "run_result": null
+              }
+            }
+          ],
+          "idx": 0,
+          "gen": 272
+        },
+        "gcast_h": 1279,
+        "gcast_run_mode": "all",
+        "gcast_s3_mode": "video",
+        "bzStageFlow": {
+          "sel": 9,
+          "toggles": {
+            "1": true,
+            "2": true,
+            "4": true,
+            "7": false,
+            "8": true,
+            "9": false,
+            "10": false
+          }
+        },
+        "bzMuteOrig": {
+          "701": 0,
+          "702": 0,
+          "705": 0,
+          "805": 0,
+          "806": 0,
+          "807": 0
+        },
+        "bzsHiddenRows": 5,
+        "gcast_staged_vram": false
+      },
+      "widgets_values": [
+        "{\"mode\":\"ref2va\",\"width\":576,\"height\":320,\"ratio\":\"16:9\",\"length\":243,\"pin_head\":0,\"pin_tail\":0,\"ref_image_size\":\"match\",\"ref_video_size\":768,\"ref_video_fps\":24,\"ref_scale_hd\":1,\"pace\":2.5,\"prompt\":\"\",\"slots\":{\"first\":{},\"last\":{},\"images\":[{},{},{},{},{},{},{},{},{}],\"videos\":[{},{},{}],\"audios\":[{},{},{}]},\"cont\":{\"mode\":\"latent\"},\"push_whole\":false,\"chain\":{\"name\":\"未命名工程 14\",\"clip\":\"\",\"shot\":\"k1hseqk\"},\"run_result\":null,\"stage_flow\":{\"stages\":[{\"id\":2,\"kind\":\"latent\",\"enabled\":true,\"slot\":\"s1\",\"from\":[],\"members\":[\"276\",\"277\",\"467\",\"492\"],\"archive\":false},{\"id\":9,\"kind\":\"latent\",\"enabled\":false,\"slot\":\"s2\",\"from\":[2],\"members\":[\"701\",\"702\",\"705\"],\"archive\":false},{\"id\":4,\"kind\":\"latent\",\"enabled\":true,\"slot\":\"s3\",\"from\":[9],\"members\":[\"282\",\"341\",\"391\",\"393\",\"468\",\"469\",\"491\"],\"archive\":false},{\"id\":8,\"kind\":\"video\",\"enabled\":true,\"slot\":\"s4\",\"from\":[4],\"members\":[\"558\",\"636\",\"637\"],\"archive\":true},{\"id\":10,\"kind\":\"video\",\"enabled\":false,\"slot\":\"s4\",\"from\":[4],\"members\":[\"805\",\"806\",\"807\"],\"archive\":false}]}}",
+        ""
+      ],
+      "widgets_values_named": {
+        "h3_data": "{\"mode\":\"ref2va\",\"width\":576,\"height\":320,\"ratio\":\"16:9\",\"length\":243,\"pin_head\":0,\"pin_tail\":0,\"ref_image_size\":\"match\",\"ref_video_size\":768,\"ref_video_fps\":24,\"ref_scale_hd\":1,\"pace\":2.5,\"prompt\":\"\",\"slots\":{\"first\":{},\"last\":{},\"images\":[{},{},{},{},{},{},{},{},{}],\"videos\":[{},{},{}],\"audios\":[{},{},{}]},\"cont\":{\"mode\":\"latent\"},\"push_whole\":false,\"chain\":{\"name\":\"未命名工程 14\",\"clip\":\"\",\"shot\":\"k1hseqk\"},\"run_result\":null,\"stage_flow\":{\"stages\":[{\"id\":2,\"kind\":\"latent\",\"enabled\":true,\"slot\":\"s1\",\"from\":[],\"members\":[\"276\",\"277\",\"467\",\"492\"],\"archive\":false},{\"id\":9,\"kind\":\"latent\",\"enabled\":false,\"slot\":\"s2\",\"from\":[2],\"members\":[\"701\",\"702\",\"705\"],\"archive\":false},{\"id\":4,\"kind\":\"latent\",\"enabled\":true,\"slot\":\"s3\",\"from\":[9],\"members\":[\"282\",\"341\",\"391\",\"393\",\"468\",\"469\",\"491\"],\"archive\":false},{\"id\":8,\"kind\":\"video\",\"enabled\":true,\"slot\":\"s4\",\"from\":[4],\"members\":[\"558\",\"636\",\"637\"],\"archive\":true},{\"id\":10,\"kind\":\"video\",\"enabled\":false,\"slot\":\"s4\",\"from\":[4],\"members\":[\"805\",\"806\",\"807\"],\"archive\":false}]}}",
+        "h3_ui": ""
+      }
+    },
+    {
+      "id": 600,
+      "type": "MarkdownNote",
+      "pos": [
+        1623.3193396179008,
+        3044.3738125643376
+      ],
+      "size": [
+        379.59900052721855,
+        88
+      ],
+      "flags": {
+        "pinned": true
+      },
+      "order": 9,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "title": "免责声明",
+      "properties": {},
+      "widgets_values": [
+        "免责声明:本项目为开源项目，仅供学习使用，禁止用于生产或辅助生产色情、侵犯他人肖像权等违法、违背公序良俗的内容，使用者自行承担相关法律责任"
+      ],
+      "widgets_values_named": {
+        "text": "免责声明:本项目为开源项目，仅供学习使用，禁止用于生产或辅助生产色情、侵犯他人肖像权等违法、违背公序良俗的内容，使用者自行承担相关法律责任"
+      },
+      "color": "#c09430",
+      "bgcolor": "rgba(24,24,27,.9)"
+    },
+    {
+      "id": 614,
+      "type": "BanZhang_H3_Dial",
+      "pos": [
+        3457.414357708436,
+        2364.5497739223197
+      ],
+      "size": [
+        403.4473344064472,
+        157
+      ],
+      "flags": {},
+      "order": 19,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 874
+        }
+      ],
+      "outputs": [
+        {
+          "name": "模型",
+          "type": "MODEL",
+          "links": [
+            1095
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "BanZhang_H3_Dial",
+        "h3DialPro": "简版",
+        "h3DialWidth": 403.4473344064472,
+        "h3_dial_rows": "[{\"on\":false,\"name\":\"冻结 ↔ 疾冲\",\"pct\":40,\"curve\":{\"points\":[[0,0.6],[1,0.6]],\"preset\":\"匀速\",\"k\":2,\"audio\":\"protect\"}},{\"on\":false,\"name\":\"克制 ↔ 癫狂\",\"pct\":45}]"
+      },
+      "widgets_values": [
+        "",
+        "[{\"on\":false,\"name\":\"冻结 ↔ 疾冲\",\"pct\":40},{\"on\":false,\"name\":\"克制 ↔ 癫狂\",\"pct\":45}]"
+      ],
+      "widgets_values_named": {
+        "h3_dial_panel": "",
+        "dial_config": "[{\"on\":false,\"name\":\"冻结 ↔ 疾冲\",\"pct\":40},{\"on\":false,\"name\":\"克制 ↔ 癫狂\",\"pct\":45}]"
+      }
+    },
+    {
+      "id": 636,
+      "type": "BanZhangRelayVSRLoader",
+      "pos": [
+        7871.771522510285,
+        2505.2006151674364
+      ],
+      "size": [
+        298.2710324652775,
+        109.4439431461351
+      ],
+      "flags": {},
+      "order": 10,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "模型",
+          "type": "RELAYVSR_MODEL",
+          "links": [
+            911
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "BanZhangRelayVSRLoader"
+      },
+      "widgets_values": [
+        "RelayVSR_X2_W4A8（2倍）",
+        "bf16（推荐）",
+        true
+      ],
+      "widgets_values_named": {
+        "权重包": "RelayVSR_X2_W4A8（2倍）",
+        "精度": "bf16（推荐）",
+        "加速": true
+      }
+    },
+    {
+      "id": 637,
+      "type": "BanZhangRelayVSRStreaming",
+      "pos": [
+        8200.978047849363,
+        2506.337116405659
+      ],
+      "size": [
+        281.54794458126105,
+        350.23630100573564
+      ],
+      "flags": {},
+      "order": 37,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "模型",
+          "type": "RELAYVSR_MODEL",
+          "link": 911
+        },
+        {
+          "name": "视频",
+          "shape": 7,
+          "type": "VIDEO",
+          "link": 1079
+        },
+        {
+          "name": "图像",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "📹 视频对象",
+          "type": "VIDEO",
+          "links": [
+            913
+          ]
+        },
+        {
+          "name": "📄 文件路径",
+          "type": "STRING",
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "BanZhangRelayVSRStreaming"
+      },
+      "widgets_values": [
+        2,
+        24,
+        "2×2",
+        "h264",
+        24
+      ],
+      "widgets_values_named": {
+        "放大倍率": 2,
+        "时间块帧数": 24,
+        "空间分块": "2×2",
+        "编码器": "h264",
+        "帧率": 24
+      }
+    },
+    {
+      "id": 701,
+      "type": "banzhangVideoCombine",
+      "pos": [
+        6925.4056707637055,
+        3123.637343523321
+      ],
+      "size": [
+        525.5517742585262,
+        419
+      ],
+      "flags": {
+        "disabled": false
+      },
+      "order": 29,
+      "mode": 2,
+      "inputs": [
+        {
+          "name": "🖼️ 图像",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": 1036
+        },
+        {
+          "name": "🎬 视频文件",
+          "shape": 7,
+          "type": "VIDEO",
+          "link": null
+        },
+        {
+          "name": "🎵 音频",
+          "shape": 7,
+          "type": "AUDIO",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "🖼️ 图像透传",
+          "type": "IMAGE",
+          "links": []
+        },
+        {
+          "name": "📹 视频对象",
+          "type": "VIDEO",
+          "links": []
+        },
+        {
+          "name": "🎵 音频透传",
+          "type": "AUDIO",
+          "links": []
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "banzhangVideoCombine",
+        "painter_output_cache": {
+          "filename": "一采_N701_0021.mp4",
+          "subfolder": "",
+          "type": "output",
+          "abs_path": "",
+          "src_path": "K:\\ComfyUI_windows_portable\\ComfyUI\\output\\一采_N701_0021.mp4",
+          "fps": 24,
+          "frame_count": 362,
+          "bz_name": "1-1",
+          "bz_cid": "clip_0001",
+          "bz_role": "none",
+          "bz_why": "没认出图像输入的来源",
+          "bz_stage": "s1",
+          "bz_stage_why": "不是分段片，不判阶段",
+          "bz_arch": "",
+          "bz_arch_on": false,
+          "bz_arch_why": "存档节点已并入 VAE 快速解码，改按阶段认片",
+          "metadata": {
+            "kind": "video",
+            "width": 576,
+            "height": 320,
+            "duration": 15.083333333333334,
+            "fps": 24,
+            "frame_count": 362
+          }
+        },
+        "detail_info_cache": "━━━━━━━━━━━━━━━━━━━━━━\n📂 文件名称 : 一采_N701_0021.mp4\n📏 物理尺寸 : 576 x 320\n🎞️ 总帧数量 : 362 帧\n⏱️ 播放时长 : 15.1 秒\n📉 视频帧率 : 24 FPS\n💾 文件体积 : 3.19 MB\n📼 编码格式 : MP4\n⚙️ 编码档位 : GPU 高画质\n━━━━━━━━━━━━━━━━━━━━━━\n✅ 输出路径 : K:\\ComfyUI_windows_portable\\ComfyUI\\output\\一采_N701_0021.mp4\n━━━━━━━━━━━━━━━━━━━━━━",
+        "bz_info_fields": 10,
+        "bz_info_has_path": true,
+        "bz_et_cumulative_time": "6分36秒",
+        "bz_video_only": true,
+        "bz_node_w": 526,
+        "bz_painter_fps": 24,
+        "bz_painter_frames": 362
+      },
+      "widgets_values": [
+        24,
+        "MP4 (H264/通用)",
+        "修脸一采",
+        true,
+        "notify.mp3",
+        true,
+        "",
+        ""
+      ],
+      "widgets_values_named": {
+        "⏱️ 帧率": 24,
+        "📼 视频格式": "MP4 (H264/通用)",
+        "🏷️ 文件前缀": "修脸一采",
+        "💾 保存元数据": true,
+        "🔔 提示音文件": "notify.mp3",
+        "🧹 出片后自动净化": true,
+        "📂 自定义保存路径": "",
+        "painter_preview": ""
+      }
+    },
+    {
+      "id": 702,
+      "type": "CheckpointLoaderSimple",
+      "pos": [
+        6053.209278776734,
+        3203.637343523321
+      ],
+      "size": [
+        273.4576171875,
+        98
+      ],
+      "flags": {},
+      "order": 11,
+      "mode": 2,
+      "inputs": [
+        {
+          "label": "Checkpoint名称",
+          "name": "ckpt_name",
+          "type": "COMBO",
+          "widget": {
+            "name": "ckpt_name"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "模型",
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            1030
+          ]
+        },
+        {
+          "label": "CLIP",
+          "name": "CLIP",
+          "type": "CLIP",
+          "links": [
+            1031
+          ]
+        },
+        {
+          "label": "VAE",
+          "name": "VAE",
+          "type": "VAE",
+          "links": null
+        }
+      ],
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.46.0",
+        "Node name for S&R": "CheckpointLoaderSimple"
+      },
+      "widgets_values": [
+        "sam3.1_multiplex_fp16.safetensors"
+      ],
+      "widgets_values_named": {
+        "ckpt_name": "sam3.1_multiplex_fp16.safetensors"
+      }
+    },
+    {
+      "id": 705,
+      "type": "BanZhang_FaceFixStudio",
+      "pos": [
+        6390.293321581688,
+        3123.637343523321
+      ],
+      "size": [
+        508,
+        526
+      ],
+      "flags": {},
+      "order": 27,
+      "mode": 2,
+      "inputs": [
+        {
+          "label": "成片帧",
+          "name": "frames",
+          "type": "IMAGE",
+          "link": 1069
+        },
+        {
+          "label": "H3模型",
+          "name": "model",
+          "type": "MODEL",
+          "link": 1137
+        },
+        {
+          "label": "正条件",
+          "name": "positive",
+          "type": "CONDITIONING",
+          "link": 1084
+        },
+        {
+          "label": "编解码VAE",
+          "name": "vae",
+          "type": "VAE",
+          "link": 1035
+        },
+        {
+          "label": "SAM3.1模型",
+          "name": "sam3_model",
+          "type": "MODEL",
+          "link": 1030
+        },
+        {
+          "label": "SAM3.1文本编码",
+          "name": "sam3_clip",
+          "type": "CLIP",
+          "link": 1031
+        },
+        {
+          "label": "原AV潜空间（可选）",
+          "name": "av_latent",
+          "shape": 7,
+          "type": "LATENT",
+          "link": 1104
+        }
+      ],
+      "outputs": [
+        {
+          "name": "修复后画面",
+          "type": "IMAGE",
+          "links": [
+            1036
+          ]
+        },
+        {
+          "name": "工程JSON",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "修复报告",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "修复后潜空间",
+          "type": "LATENT",
+          "links": [
+            1113
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "BanZhang_FaceFixStudio",
+        "facefix_width": 508,
+        "facefix_project": "{\"disabled_faces\":[],\"confirm_before_sample\":false,\"faces\":[{\"index\":0,\"status\":\"tracked\",\"disabled\":false},{\"index\":1,\"status\":\"tracked\",\"disabled\":false},{\"index\":2,\"status\":\"tracked\",\"disabled\":false},{\"index\":3,\"status\":\"tracked\",\"disabled\":false},{\"index\":4,\"status\":\"tracked\",\"disabled\":false},{\"index\":5,\"status\":\"tracked\",\"disabled\":false},{\"index\":6,\"status\":\"tracked\",\"disabled\":false},{\"index\":7,\"status\":\"tracked\",\"disabled\":false},{\"index\":8,\"status\":\"tracked\",\"disabled\":false}],\"backend\":\"sam3.1\",\"last_report\":\"✅ 已用 SAM3.1 分镜追踪 外部检测帧（4 镜），共 9 个人（10 段追踪已合并）；9 个修复目标\",\"last_detail\":\"智能自动、包边 1.40、放大 0.80MP、2 步、降噪 0.35、阈值 0.50、羽化 4、引擎 1127-1306｜剥掉 1 个主画布条件｜[人#1/9·段1/1[0-56]] 模式: 变焦跟随\\n帧数: 57（源 576x320）\\n画幅: 2.45（从 10 个候选中选出）\\n最小框: 80x33  最大框: 80x33\\n输出尺寸: 512x192\\n框移动总量: 1px\\n变焦倍率: 1.00\\n包边承诺: 主体尺寸的 20%/边，最差达成 65%，典型 114%\\n[人#2/9·段1/2[0-5]] 模式: 静止大框\\n帧数: 6（源 576x320）\\n画幅: 1.00\\n最小框: 32x32  最大框: 32x32\\n输出尺寸: 512x512\\n框移动总量: 0px\\n包边承诺: 主体尺寸的 20%/边，最差达成 206%，典型 219%\\n[人#2/9·段2/2[12-16]] 模式: 静止大框\\n帧数: 5（源 576x320）\\n画幅: 1.00\\n最小框: 32x32  最大框: 32x32\\n输出尺寸: 512x512\\n框移动总量: 0px\\n包边承诺: 主体尺寸的 20%/边，最差达成 250%，典型 250%\\n[人#3/9·段1/1[6-56]] 模式: 变焦跟随\\n帧数: 51（源 576x320）\\n画幅: 2.64（从 9 个候选中选出）\\n最小框: 170x65  最大框: 170x65\\n输出尺寸: 512x192\\n框移动总量: 0px\\n变焦倍率: 1.00\\n包边承诺: 主体尺寸的 20%/边，最差达成 59%，典型 177%\\n[人#4/9·段1/1[57-103]] 模式: 变焦跟随\\n帧数: 47（源 576x320）\\n画幅: 0.98（从 8 个候选中选出）\\n最小框: 78x80  最大框: 78x80\\n输出尺寸: 512x512\\n框移动总量: 0px\\n变焦倍率: 1.00\\n包边承诺: 主体尺寸的 20%/边，最差达成 88%，典型 98%\\n[人#5/9·段1/2[57-77]] 模式: 变焦跟随\\n帧数: 21（源 576x320）\\n画幅: 1.55（从 9 个候选中选出）\\n最小框: 194x125  最大框: 194x125\\n输出尺寸: 512x288\\n框移动总量: 0px\\n变焦倍率: 1.00\\n包边承诺: 主体尺寸的 20%/边，最差达成 0%，典型 92%\\n[人#5/9·段2/2[92-103]] 模式: 变焦跟随\\n帧数: 12（源 576x320）\\n画幅: 0.89（从 9 个候选中选出）\\n最小框: 79x89  最大框: 79x89\\n输出尺寸: 512x512\\n框移动总量: 0px\\n变焦倍率: 1.00\\n包边承诺: 主体尺寸的 20%/边，最差达成 31%，典型 102%\\n[人#6/9·段1/2[82-86]] 模式: 恒尺寸跟随\\n帧数: 5（源 576x320）\\n画幅: 1.00\\n最小框: 96x96  最大框: 96x96\\n输出尺寸: 512x512\\n框移动总量: 0px\\n包边承诺: 主体尺寸的 20%/边，最差达成 100%，典型 105%\\n[人#6/9·段2/2[96-103]] 模式: 恒尺寸跟随\\n帧数: 8（源 576x320）\\n画幅: 0.75\\n最小框: 96x128  最大框: 96x128\\n输出尺寸: 384x512\\n框移动总量: 0px\\n包边承诺: 主体尺寸的 20%/边，最差达成 97%，典型 110%\\n[人#7/9·段1/1[104-201]] 模式: 恒尺寸跟随\\n帧数: 98（源 576x320）\\n画幅: 1.14\\n最小框: 256x224  最大框: 256x224\\n输出尺寸: 512x448\\n框移动总量: 0px\\n包边承诺: 主体尺寸的 20%/边，最差达成 16%，典型 144%\\n[人#8/9·段1/1[200-290]] 模式: 恒尺寸跟随\\n帧数: 91（源 576x320）\\n画幅: 0.80\\n最小框: 256x320  最大框: 256x320\\n输出尺寸: 416x512\\n框移动总量: 0px\\n包边承诺: 主体尺寸的 20%/边，最差达成 0%，典型 102%\\n[人#9/9·段1/1[291-361]] 模式: 变焦跟随\\n帧数: 71（源 576x320）\\n画幅: 1.14（从 6 个候选中选出）\\n最小框: 360x316  最大框: 360x316\\n输出尺寸: 512x416\\n框移动总量: 0px\\n变焦倍率: 1.00\\n包边承诺: 主体尺寸的 20%/边，最差达成 32%，典型 117%｜已推 8 路修复前小视频（每人 12 帧、边长 128）｜人#0 ← 追踪段 S1#0（有效 43 帧，最佳框 20×19）｜人#1 ← 追踪段 S1#1（有效 9 帧，最佳框 9×15）｜人#2 ← 追踪段 S1#2（有效 51 帧，最佳框 27×29）｜人#3 ← 追踪段 S2#0（有效 24 帧，最佳框 50×48）｜人#4 ← 追踪段 S2#1（有效 33 帧，最佳框 55×78）｜人#5 ← 追踪段 S2#2（有效 11 帧，最佳框 38×71）｜人#6 ← 追踪段 S3#0（有效 98 帧，最佳框 149×133）｜人#7 ← 追踪段 S3#1/S3#2（有效 87 帧，最佳框 201×271）｜人#8 ← 追踪段 S4#0（有效 71 帧，最佳框 230×217）｜检测到 4 个镜头切段：0-56 / 57-103 / 104-290 / 291-361（按单镜头隔离精修）｜按用户选择「逐人单独修」（共 9 人）｜人#1/9·段1/1[0-56] 智能模式 → 变焦跟随｜逐步动画预览已装（H3 TAE 24 格/步，长边 480）｜人#1/9·段1/1[0-56] 裁剪序列 192x512 → 重渲染 → 框边羽化贴回（10px，0.25 秒）｜人#2/9·段1/2[0-5] 智能模式 → 静止大框｜逐步动画预览已装（H3 TAE 24 格/步，长边 480）｜人#2/9·段1/2[0-5] 裁剪序列 512x512 → 重渲染 → 框边羽化贴回（10px，0.05 秒）｜人#2/9·段2/2[12-16] 智能模式 → 静止大框｜逐步动画预览已装（H3 TAE 24 格/步，长边 480）｜人#2/9·段2/2[12-16] 裁剪序列 512x512 → 重渲染 → 框边羽化贴回（10px，0.04 秒）｜人#3/9·段1/1[6-56] 智能模式 → 变焦跟随｜逐步动画预览已装（H3 TAE 24 格/步，长边 480）｜人#3/9·段1/1[6-56] 裁剪序列 192x512 → 重渲染 → 框边羽化贴回（10px，0.24 秒）｜人#4/9·段1/1[57-103] 智能模式 → 变焦跟随｜逐步动画预览已装（H3 TAE 24 格/步，长边 480）｜人#4/9·段1/1[57-103] 裁剪序列 512x512 → 重渲染 → 框边羽化贴回（10px，0.42 秒）｜人#5/9·段1/2[57-77] 智能模式 → 变焦跟随｜逐步动画预览已装（H3 TAE 24 格/步，长边 480）｜人#5/9·段1/2[57-77] 裁剪序列 288x512 → 重渲染 → 框边羽化贴回（10px，0.16 秒）｜人#5/9·段2/2[92-103] 智能模式 → 变焦跟随｜逐步动画预览已装（H3 TAE 24 格/步，长边 480）｜人#5/9·段2/2[92-103] 裁剪序列 512x512 → 重渲染 → 框边羽化贴回（10px，0.12 秒）｜人#6/9·段1/2[82-86] 智能模式 → 恒尺寸跟随｜逐步动画预览已装（H3 TAE 24 格/步，长边 480）｜人#6/9·段1/2[82-86] 裁剪序列 512x512 → 重渲染 → 框边羽化贴回（10px，0.05 秒）｜人#6/9·段2/2[96-103] 智能模式 → 恒尺寸跟随｜逐步动画预览已装（H3 TAE 24 格/步，长边 480）｜人#6/9·段2/2[96-103] 裁剪序列 512x384 → 重渲染 → 框边羽化贴回（10px，0.06 秒）｜人#7/9·段1/1[104-201] 智能模式 → 恒尺寸跟随｜逐步动画预览已装（H3 TAE 24 格/步，长边 480）｜人#7/9·段1/1[104-201] 裁剪序列 448x512 → 重渲染 → 框边羽化贴回（10px，1.23 秒）｜人#8/9·段1/1[200-290] 智能模式 → 恒尺寸跟随｜逐步动画预览已装（H3 TAE 24 格/步，长边 480）｜人#8/9·段1/1[200-290] 裁剪序列 512x416 → 重渲染 → 框边羽化贴回（10px，1.19 秒）｜人#9/9·段1/1[291-361] 智能模式 → 变焦跟随｜逐步动画预览已装（H3 TAE 24 格/步，长边 480）｜人#9/9·段1/1[291-361] 裁剪序列 416x512 → 重渲染 → 框边羽化贴回（10px，1.06 秒）｜已重编码为 AV 潜空间 (1, 24, 107, 20, 36)（音频流原样透传）｜已推 8 路修复后小视频\"}"
+      },
+      "widgets_values": [
+        "",
+        "{\"disabled_faces\":[],\"confirm_before_sample\":false,\"faces\":[{\"index\":0,\"status\":\"tracked\",\"disabled\":false},{\"index\":1,\"status\":\"tracked\",\"disabled\":false},{\"index\":2,\"status\":\"tracked\",\"disabled\":false},{\"index\":3,\"status\":\"tracked\",\"disabled\":false},{\"index\":4,\"status\":\"tracked\",\"disabled\":false},{\"index\":5,\"status\":\"tracked\",\"disabled\":false},{\"index\":6,\"status\":\"tracked\",\"disabled\":false},{\"index\":7,\"status\":\"tracked\",\"disabled\":false},{\"index\":8,\"status\":\"tracked\",\"disabled\":false}],\"backend\":\"sam3.1\",\"last_report\":\"✅ 已用 SAM3.1 分镜追踪 外部检测帧（4 镜），共 9 个人（10 段追踪已合并）；9 个修复目标\",\"last_detail\":\"智能自动、包边 1.40、放大 0.80MP、2 步、降噪 0.35、阈值 0.50、羽化 4、引擎 1127-1306｜剥掉 1 个主画布条件｜[人#1/9·段1/1[0-56]] 模式: 变焦跟随\\n帧数: 57（源 576x320）\\n画幅: 2.45（从 10 个候选中选出）\\n最小框: 80x33  最大框: 80x33\\n输出尺寸: 512x192\\n框移动总量: 1px\\n变焦倍率: 1.00\\n包边承诺: 主体尺寸的 20%/边，最差达成 65%，典型 114%\\n[人#2/9·段1/2[0-5]] 模式: 静止大框\\n帧数: 6（源 576x320）\\n画幅: 1.00\\n最小框: 32x32  最大框: 32x32\\n输出尺寸: 512x512\\n框移动总量: 0px\\n包边承诺: 主体尺寸的 20%/边，最差达成 206%，典型 219%\\n[人#2/9·段2/2[12-16]] 模式: 静止大框\\n帧数: 5（源 576x320）\\n画幅: 1.00\\n最小框: 32x32  最大框: 32x32\\n输出尺寸: 512x512\\n框移动总量: 0px\\n包边承诺: 主体尺寸的 20%/边，最差达成 250%，典型 250%\\n[人#3/9·段1/1[6-56]] 模式: 变焦跟随\\n帧数: 51（源 576x320）\\n画幅: 2.64（从 9 个候选中选出）\\n最小框: 170x65  最大框: 170x65\\n输出尺寸: 512x192\\n框移动总量: 0px\\n变焦倍率: 1.00\\n包边承诺: 主体尺寸的 20%/边，最差达成 59%，典型 177%\\n[人#4/9·段1/1[57-103]] 模式: 变焦跟随\\n帧数: 47（源 576x320）\\n画幅: 0.98（从 8 个候选中选出）\\n最小框: 78x80  最大框: 78x80\\n输出尺寸: 512x512\\n框移动总量: 0px\\n变焦倍率: 1.00\\n包边承诺: 主体尺寸的 20%/边，最差达成 88%，典型 98%\\n[人#5/9·段1/2[57-77]] 模式: 变焦跟随\\n帧数: 21（源 576x320）\\n画幅: 1.55（从 9 个候选中选出）\\n最小框: 194x125  最大框: 194x125\\n输出尺寸: 512x288\\n框移动总量: 0px\\n变焦倍率: 1.00\\n包边承诺: 主体尺寸的 20%/边，最差达成 0%，典型 92%\\n[人#5/9·段2/2[92-103]] 模式: 变焦跟随\\n帧数: 12（源 576x320）\\n画幅: 0.89（从 9 个候选中选出）\\n最小框: 79x89  最大框: 79x89\\n输出尺寸: 512x512\\n框移动总量: 0px\\n变焦倍率: 1.00\\n包边承诺: 主体尺寸的 20%/边，最差达成 31%，典型 102%\\n[人#6/9·段1/2[82-86]] 模式: 恒尺寸跟随\\n帧数: 5（源 576x320）\\n画幅: 1.00\\n最小框: 96x96  最大框: 96x96\\n输出尺寸: 512x512\\n框移动总量: 0px\\n包边承诺: 主体尺寸的 20%/边，最差达成 100%，典型 105%\\n[人#6/9·段2/2[96-103]] 模式: 恒尺寸跟随\\n帧数: 8（源 576x320）\\n画幅: 0.75\\n最小框: 96x128  最大框: 96x128\\n输出尺寸: 384x512\\n框移动总量: 0px\\n包边承诺: 主体尺寸的 20%/边，最差达成 97%，典型 110%\\n[人#7/9·段1/1[104-201]] 模式: 恒尺寸跟随\\n帧数: 98（源 576x320）\\n画幅: 1.14\\n最小框: 256x224  最大框: 256x224\\n输出尺寸: 512x448\\n框移动总量: 0px\\n包边承诺: 主体尺寸的 20%/边，最差达成 16%，典型 144%\\n[人#8/9·段1/1[200-290]] 模式: 恒尺寸跟随\\n帧数: 91（源 576x320）\\n画幅: 0.80\\n最小框: 256x320  最大框: 256x320\\n输出尺寸: 416x512\\n框移动总量: 0px\\n包边承诺: 主体尺寸的 20%/边，最差达成 0%，典型 102%\\n[人#9/9·段1/1[291-361]] 模式: 变焦跟随\\n帧数: 71（源 576x320）\\n画幅: 1.14（从 6 个候选中选出）\\n最小框: 360x316  最大框: 360x316\\n输出尺寸: 512x416\\n框移动总量: 0px\\n变焦倍率: 1.00\\n包边承诺: 主体尺寸的 20%/边，最差达成 32%，典型 117%｜已推 8 路修复前小视频（每人 12 帧、边长 128）｜人#0 ← 追踪段 S1#0（有效 43 帧，最佳框 20×19）｜人#1 ← 追踪段 S1#1（有效 9 帧，最佳框 9×15）｜人#2 ← 追踪段 S1#2（有效 51 帧，最佳框 27×29）｜人#3 ← 追踪段 S2#0（有效 24 帧，最佳框 50×48）｜人#4 ← 追踪段 S2#1（有效 33 帧，最佳框 55×78）｜人#5 ← 追踪段 S2#2（有效 11 帧，最佳框 38×71）｜人#6 ← 追踪段 S3#0（有效 98 帧，最佳框 149×133）｜人#7 ← 追踪段 S3#1/S3#2（有效 87 帧，最佳框 201×271）｜人#8 ← 追踪段 S4#0（有效 71 帧，最佳框 230×217）｜检测到 4 个镜头切段：0-56 / 57-103 / 104-290 / 291-361（按单镜头隔离精修）｜按用户选择「逐人单独修」（共 9 人）｜人#1/9·段1/1[0-56] 智能模式 → 变焦跟随｜逐步动画预览已装（H3 TAE 24 格/步，长边 480）｜人#1/9·段1/1[0-56] 裁剪序列 192x512 → 重渲染 → 框边羽化贴回（10px，0.25 秒）｜人#2/9·段1/2[0-5] 智能模式 → 静止大框｜逐步动画预览已装（H3 TAE 24 格/步，长边 480）｜人#2/9·段1/2[0-5] 裁剪序列 512x512 → 重渲染 → 框边羽化贴回（10px，0.05 秒）｜人#2/9·段2/2[12-16] 智能模式 → 静止大框｜逐步动画预览已装（H3 TAE 24 格/步，长边 480）｜人#2/9·段2/2[12-16] 裁剪序列 512x512 → 重渲染 → 框边羽化贴回（10px，0.04 秒）｜人#3/9·段1/1[6-56] 智能模式 → 变焦跟随｜逐步动画预览已装（H3 TAE 24 格/步，长边 480）｜人#3/9·段1/1[6-56] 裁剪序列 192x512 → 重渲染 → 框边羽化贴回（10px，0.24 秒）｜人#4/9·段1/1[57-103] 智能模式 → 变焦跟随｜逐步动画预览已装（H3 TAE 24 格/步，长边 480）｜人#4/9·段1/1[57-103] 裁剪序列 512x512 → 重渲染 → 框边羽化贴回（10px，0.42 秒）｜人#5/9·段1/2[57-77] 智能模式 → 变焦跟随｜逐步动画预览已装（H3 TAE 24 格/步，长边 480）｜人#5/9·段1/2[57-77] 裁剪序列 288x512 → 重渲染 → 框边羽化贴回（10px，0.16 秒）｜人#5/9·段2/2[92-103] 智能模式 → 变焦跟随｜逐步动画预览已装（H3 TAE 24 格/步，长边 480）｜人#5/9·段2/2[92-103] 裁剪序列 512x512 → 重渲染 → 框边羽化贴回（10px，0.12 秒）｜人#6/9·段1/2[82-86] 智能模式 → 恒尺寸跟随｜逐步动画预览已装（H3 TAE 24 格/步，长边 480）｜人#6/9·段1/2[82-86] 裁剪序列 512x512 → 重渲染 → 框边羽化贴回（10px，0.05 秒）｜人#6/9·段2/2[96-103] 智能模式 → 恒尺寸跟随｜逐步动画预览已装（H3 TAE 24 格/步，长边 480）｜人#6/9·段2/2[96-103] 裁剪序列 512x384 → 重渲染 → 框边羽化贴回（10px，0.06 秒）｜人#7/9·段1/1[104-201] 智能模式 → 恒尺寸跟随｜逐步动画预览已装（H3 TAE 24 格/步，长边 480）｜人#7/9·段1/1[104-201] 裁剪序列 448x512 → 重渲染 → 框边羽化贴回（10px，1.23 秒）｜人#8/9·段1/1[200-290] 智能模式 → 恒尺寸跟随｜逐步动画预览已装（H3 TAE 24 格/步，长边 480）｜人#8/9·段1/1[200-290] 裁剪序列 512x416 → 重渲染 → 框边羽化贴回（10px，1.19 秒）｜人#9/9·段1/1[291-361] 智能模式 → 变焦跟随｜逐步动画预览已装（H3 TAE 24 格/步，长边 480）｜人#9/9·段1/1[291-361] 裁剪序列 416x512 → 重渲染 → 框边羽化贴回（10px，1.06 秒）｜已重编码为 AV 潜空间 (1, 24, 107, 20, 36)（音频流原样透传）｜已推 8 路修复后小视频\"}",
+        "human face",
+        0.5,
+        "auto",
+        1.4,
+        0.8,
+        2,
+        0.35,
+        4,
+        -1,
+        512,
+        "per_face"
+      ],
+      "widgets_values_named": {
+        "facefix_panel": "",
+        "project_data": "{\"disabled_faces\":[],\"confirm_before_sample\":false,\"faces\":[{\"index\":0,\"status\":\"tracked\",\"disabled\":false},{\"index\":1,\"status\":\"tracked\",\"disabled\":false},{\"index\":2,\"status\":\"tracked\",\"disabled\":false},{\"index\":3,\"status\":\"tracked\",\"disabled\":false},{\"index\":4,\"status\":\"tracked\",\"disabled\":false},{\"index\":5,\"status\":\"tracked\",\"disabled\":false},{\"index\":6,\"status\":\"tracked\",\"disabled\":false},{\"index\":7,\"status\":\"tracked\",\"disabled\":false},{\"index\":8,\"status\":\"tracked\",\"disabled\":false}],\"backend\":\"sam3.1\",\"last_report\":\"✅ 已用 SAM3.1 分镜追踪 外部检测帧（4 镜），共 9 个人（10 段追踪已合并）；9 个修复目标\",\"last_detail\":\"智能自动、包边 1.40、放大 0.80MP、2 步、降噪 0.35、阈值 0.50、羽化 4、引擎 1127-1306｜剥掉 1 个主画布条件｜[人#1/9·段1/1[0-56]] 模式: 变焦跟随\\n帧数: 57（源 576x320）\\n画幅: 2.45（从 10 个候选中选出）\\n最小框: 80x33  最大框: 80x33\\n输出尺寸: 512x192\\n框移动总量: 1px\\n变焦倍率: 1.00\\n包边承诺: 主体尺寸的 20%/边，最差达成 65%，典型 114%\\n[人#2/9·段1/2[0-5]] 模式: 静止大框\\n帧数: 6（源 576x320）\\n画幅: 1.00\\n最小框: 32x32  最大框: 32x32\\n输出尺寸: 512x512\\n框移动总量: 0px\\n包边承诺: 主体尺寸的 20%/边，最差达成 206%，典型 219%\\n[人#2/9·段2/2[12-16]] 模式: 静止大框\\n帧数: 5（源 576x320）\\n画幅: 1.00\\n最小框: 32x32  最大框: 32x32\\n输出尺寸: 512x512\\n框移动总量: 0px\\n包边承诺: 主体尺寸的 20%/边，最差达成 250%，典型 250%\\n[人#3/9·段1/1[6-56]] 模式: 变焦跟随\\n帧数: 51（源 576x320）\\n画幅: 2.64（从 9 个候选中选出）\\n最小框: 170x65  最大框: 170x65\\n输出尺寸: 512x192\\n框移动总量: 0px\\n变焦倍率: 1.00\\n包边承诺: 主体尺寸的 20%/边，最差达成 59%，典型 177%\\n[人#4/9·段1/1[57-103]] 模式: 变焦跟随\\n帧数: 47（源 576x320）\\n画幅: 0.98（从 8 个候选中选出）\\n最小框: 78x80  最大框: 78x80\\n输出尺寸: 512x512\\n框移动总量: 0px\\n变焦倍率: 1.00\\n包边承诺: 主体尺寸的 20%/边，最差达成 88%，典型 98%\\n[人#5/9·段1/2[57-77]] 模式: 变焦跟随\\n帧数: 21（源 576x320）\\n画幅: 1.55（从 9 个候选中选出）\\n最小框: 194x125  最大框: 194x125\\n输出尺寸: 512x288\\n框移动总量: 0px\\n变焦倍率: 1.00\\n包边承诺: 主体尺寸的 20%/边，最差达成 0%，典型 92%\\n[人#5/9·段2/2[92-103]] 模式: 变焦跟随\\n帧数: 12（源 576x320）\\n画幅: 0.89（从 9 个候选中选出）\\n最小框: 79x89  最大框: 79x89\\n输出尺寸: 512x512\\n框移动总量: 0px\\n变焦倍率: 1.00\\n包边承诺: 主体尺寸的 20%/边，最差达成 31%，典型 102%\\n[人#6/9·段1/2[82-86]] 模式: 恒尺寸跟随\\n帧数: 5（源 576x320）\\n画幅: 1.00\\n最小框: 96x96  最大框: 96x96\\n输出尺寸: 512x512\\n框移动总量: 0px\\n包边承诺: 主体尺寸的 20%/边，最差达成 100%，典型 105%\\n[人#6/9·段2/2[96-103]] 模式: 恒尺寸跟随\\n帧数: 8（源 576x320）\\n画幅: 0.75\\n最小框: 96x128  最大框: 96x128\\n输出尺寸: 384x512\\n框移动总量: 0px\\n包边承诺: 主体尺寸的 20%/边，最差达成 97%，典型 110%\\n[人#7/9·段1/1[104-201]] 模式: 恒尺寸跟随\\n帧数: 98（源 576x320）\\n画幅: 1.14\\n最小框: 256x224  最大框: 256x224\\n输出尺寸: 512x448\\n框移动总量: 0px\\n包边承诺: 主体尺寸的 20%/边，最差达成 16%，典型 144%\\n[人#8/9·段1/1[200-290]] 模式: 恒尺寸跟随\\n帧数: 91（源 576x320）\\n画幅: 0.80\\n最小框: 256x320  最大框: 256x320\\n输出尺寸: 416x512\\n框移动总量: 0px\\n包边承诺: 主体尺寸的 20%/边，最差达成 0%，典型 102%\\n[人#9/9·段1/1[291-361]] 模式: 变焦跟随\\n帧数: 71（源 576x320）\\n画幅: 1.14（从 6 个候选中选出）\\n最小框: 360x316  最大框: 360x316\\n输出尺寸: 512x416\\n框移动总量: 0px\\n变焦倍率: 1.00\\n包边承诺: 主体尺寸的 20%/边，最差达成 32%，典型 117%｜已推 8 路修复前小视频（每人 12 帧、边长 128）｜人#0 ← 追踪段 S1#0（有效 43 帧，最佳框 20×19）｜人#1 ← 追踪段 S1#1（有效 9 帧，最佳框 9×15）｜人#2 ← 追踪段 S1#2（有效 51 帧，最佳框 27×29）｜人#3 ← 追踪段 S2#0（有效 24 帧，最佳框 50×48）｜人#4 ← 追踪段 S2#1（有效 33 帧，最佳框 55×78）｜人#5 ← 追踪段 S2#2（有效 11 帧，最佳框 38×71）｜人#6 ← 追踪段 S3#0（有效 98 帧，最佳框 149×133）｜人#7 ← 追踪段 S3#1/S3#2（有效 87 帧，最佳框 201×271）｜人#8 ← 追踪段 S4#0（有效 71 帧，最佳框 230×217）｜检测到 4 个镜头切段：0-56 / 57-103 / 104-290 / 291-361（按单镜头隔离精修）｜按用户选择「逐人单独修」（共 9 人）｜人#1/9·段1/1[0-56] 智能模式 → 变焦跟随｜逐步动画预览已装（H3 TAE 24 格/步，长边 480）｜人#1/9·段1/1[0-56] 裁剪序列 192x512 → 重渲染 → 框边羽化贴回（10px，0.25 秒）｜人#2/9·段1/2[0-5] 智能模式 → 静止大框｜逐步动画预览已装（H3 TAE 24 格/步，长边 480）｜人#2/9·段1/2[0-5] 裁剪序列 512x512 → 重渲染 → 框边羽化贴回（10px，0.05 秒）｜人#2/9·段2/2[12-16] 智能模式 → 静止大框｜逐步动画预览已装（H3 TAE 24 格/步，长边 480）｜人#2/9·段2/2[12-16] 裁剪序列 512x512 → 重渲染 → 框边羽化贴回（10px，0.04 秒）｜人#3/9·段1/1[6-56] 智能模式 → 变焦跟随｜逐步动画预览已装（H3 TAE 24 格/步，长边 480）｜人#3/9·段1/1[6-56] 裁剪序列 192x512 → 重渲染 → 框边羽化贴回（10px，0.24 秒）｜人#4/9·段1/1[57-103] 智能模式 → 变焦跟随｜逐步动画预览已装（H3 TAE 24 格/步，长边 480）｜人#4/9·段1/1[57-103] 裁剪序列 512x512 → 重渲染 → 框边羽化贴回（10px，0.42 秒）｜人#5/9·段1/2[57-77] 智能模式 → 变焦跟随｜逐步动画预览已装（H3 TAE 24 格/步，长边 480）｜人#5/9·段1/2[57-77] 裁剪序列 288x512 → 重渲染 → 框边羽化贴回（10px，0.16 秒）｜人#5/9·段2/2[92-103] 智能模式 → 变焦跟随｜逐步动画预览已装（H3 TAE 24 格/步，长边 480）｜人#5/9·段2/2[92-103] 裁剪序列 512x512 → 重渲染 → 框边羽化贴回（10px，0.12 秒）｜人#6/9·段1/2[82-86] 智能模式 → 恒尺寸跟随｜逐步动画预览已装（H3 TAE 24 格/步，长边 480）｜人#6/9·段1/2[82-86] 裁剪序列 512x512 → 重渲染 → 框边羽化贴回（10px，0.05 秒）｜人#6/9·段2/2[96-103] 智能模式 → 恒尺寸跟随｜逐步动画预览已装（H3 TAE 24 格/步，长边 480）｜人#6/9·段2/2[96-103] 裁剪序列 512x384 → 重渲染 → 框边羽化贴回（10px，0.06 秒）｜人#7/9·段1/1[104-201] 智能模式 → 恒尺寸跟随｜逐步动画预览已装（H3 TAE 24 格/步，长边 480）｜人#7/9·段1/1[104-201] 裁剪序列 448x512 → 重渲染 → 框边羽化贴回（10px，1.23 秒）｜人#8/9·段1/1[200-290] 智能模式 → 恒尺寸跟随｜逐步动画预览已装（H3 TAE 24 格/步，长边 480）｜人#8/9·段1/1[200-290] 裁剪序列 512x416 → 重渲染 → 框边羽化贴回（10px，1.19 秒）｜人#9/9·段1/1[291-361] 智能模式 → 变焦跟随｜逐步动画预览已装（H3 TAE 24 格/步，长边 480）｜人#9/9·段1/1[291-361] 裁剪序列 416x512 → 重渲染 → 框边羽化贴回（10px，1.06 秒）｜已重编码为 AV 潜空间 (1, 24, 107, 20, 36)（音频流原样透传）｜已推 8 路修复后小视频\"}",
+        "sam3_prompt": "human face",
+        "sam3_threshold": 0.5,
+        "裁剪模式": "auto",
+        "包边比例": 1.4,
+        "放大百万像素": 0.8,
+        "steps": 2,
+        "denoise": 0.35,
+        "feather": 4,
+        "crop_padding": -1,
+        "crop_long_edge": 512,
+        "redraw_scope": "per_face"
+      }
+    },
+    {
+      "id": 785,
+      "type": "BanZhang_RouteSplit",
+      "pos": [
+        7571.595939572546,
+        2496.0161012180747
+      ],
+      "size": [
+        220,
+        130
+      ],
+      "flags": {},
+      "order": 36,
+      "mode": 0,
+      "inputs": [
+        {
+          "label": "输入",
+          "name": "input",
+          "shape": 7,
+          "type": "*",
+          "link": 1078
+        }
+      ],
+      "outputs": [
+        {
+          "label": "输出1",
+          "name": "输出1",
+          "type": "*",
+          "links": [
+            1079
+          ]
+        },
+        {
+          "label": "输出2",
+          "name": "输出2",
+          "type": "*",
+          "links": [
+            1112
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "BanZhang_RouteSplit",
+        "bzrsp_w": 220,
+        "bzrsp_count": 2,
+        "bzrsp_selected": 1
+      },
+      "widgets_values": [
+        2,
+        1,
+        ""
+      ],
+      "widgets_values_named": {
+        "count": 2,
+        "selected": 1,
+        "路数控件": ""
+      }
+    },
+    {
+      "id": 805,
+      "type": "BanZhang_RIFE_Interpolation",
+      "pos": [
+        7877.993412878751,
+        3161.07602918576
+      ],
+      "size": [
+        327.99712765190304,
+        227.8742967643334
+      ],
+      "flags": {
+        "disabled": false
+      },
+      "order": 38,
+      "mode": 2,
+      "inputs": [
+        {
+          "name": "图像",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": null
+        },
+        {
+          "name": "视频",
+          "shape": 7,
+          "type": "VIDEO",
+          "link": 1112
+        }
+      ],
+      "outputs": [
+        {
+          "name": "视频",
+          "type": "VIDEO",
+          "links": [
+            1110
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "BanZhang_RIFE_Interpolation",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        }
+      },
+      "widgets_values": [
+        2,
+        "单精度(画质稳)",
+        "开",
+        "RIFE｜快·省显存（默认）",
+        "v4.26｜最新·画质最佳（推荐）",
+        24
+      ],
+      "widgets_values_named": {
+        "插帧倍数": 2,
+        "计算精度": "单精度(画质稳)",
+        "保留原音": "开",
+        "插帧引擎": "RIFE｜快·省显存（默认）",
+        "RIFE模型版本": "v4.26｜最新·画质最佳（推荐）",
+        "序列源帧率": 24
+      }
+    },
+    {
+      "id": 806,
+      "type": "BanZhang_RTX_SuperResolution",
+      "pos": [
+        8252.753954111902,
+        3164.5400764053716
+      ],
+      "size": [
+        270,
+        294
+      ],
+      "flags": {},
+      "order": 40,
+      "mode": 2,
+      "inputs": [
+        {
+          "name": "图像",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": null
+        },
+        {
+          "name": "视频",
+          "shape": 7,
+          "type": "VIDEO",
+          "link": 1110
+        }
+      ],
+      "outputs": [
+        {
+          "name": "图像",
+          "type": "IMAGE",
+          "links": []
+        },
+        {
+          "name": "视频",
+          "type": "VIDEO",
+          "links": [
+            1111
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "BanZhang_RTX_SuperResolution"
+      },
+      "widgets_values": [
+        "按倍数放大",
+        2,
+        1920,
+        1080,
+        "智能自动(推荐)",
+        1,
+        "10位(更精细)",
+        24,
+        "开",
+        "开"
+      ],
+      "widgets_values_named": {
+        "缩放方式": "按倍数放大",
+        "放大倍数": 2,
+        "输出宽度": 1920,
+        "输出高度": 1080,
+        "处理档位": "智能自动(推荐)",
+        "强度": 1,
+        "像素精度": "10位(更精细)",
+        "序列源帧率": 24,
+        "封装视频": "开",
+        "保留原音": "开"
+      }
+    },
+    {
+      "id": 807,
+      "type": "banzhangVideoCombine",
+      "pos": [
+        8582.614642590877,
+        3155.0133681331727
+      ],
+      "size": [
+        481,
+        414
+      ],
+      "flags": {
+        "disabled": false
+      },
+      "order": 41,
+      "mode": 2,
+      "inputs": [
+        {
+          "name": "🖼️ 图像",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": null
+        },
+        {
+          "name": "🎬 视频文件",
+          "shape": 7,
+          "type": "VIDEO",
+          "link": 1111
+        },
+        {
+          "name": "🎵 音频",
+          "shape": 7,
+          "type": "AUDIO",
+          "link": null
+        },
+        {
+          "name": "🎞️ 帧流",
+          "shape": 7,
+          "type": "BZ_FRAME_STREAM",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "🖼️ 图像透传",
+          "type": "IMAGE",
+          "links": []
+        },
+        {
+          "name": "📹 视频对象",
+          "type": "VIDEO",
+          "links": []
+        },
+        {
+          "name": "🎵 音频透传",
+          "type": "AUDIO",
+          "links": []
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "banzhangVideoCombine",
+        "bz_node_w": 481,
+        "painter_output_cache": {
+          "filename": "超分_N807_0009.mp4",
+          "subfolder": "",
+          "type": "output",
+          "abs_path": "",
+          "src_path": "K:\\ComfyUI_windows_portable\\ComfyUI\\output\\超分_N807_0009.mp4",
+          "fps": 48,
+          "frame_count": 723,
+          "bz_name": "动漫",
+          "bz_cid": "clip_0001",
+          "bz_role": "segment",
+          "bz_why": "阶段拓扑选中的视频分支",
+          "bz_stage": "s3",
+          "bz_stage_why": "视频阶段共用三采档",
+          "bz_arch": "",
+          "bz_arch_on": false,
+          "bz_arch_why": "存档节点已并入 VAE 快速解码，改按阶段认片",
+          "metadata": {
+            "kind": "video",
+            "width": 1728,
+            "height": 3072,
+            "duration": 15.0625,
+            "fps": 48,
+            "frame_count": 723
+          }
+        },
+        "detail_info_cache": "━━━━━━━━━━━━━━━━━━━━━━\n📂 文件名称 : 超分_N807_0009.mp4\n📏 物理尺寸 : 1728 x 3072\n🎞️ 总帧数量 : 723 帧\n⏱️ 播放时长 : 15.1 秒\n📉 视频帧率 : 48 FPS\n💾 文件体积 : 61.16 MB\n📼 编码格式 : MP4 (成品)\n━━━━━━━━━━━━━━━━━━━━━━\n✅ 输出路径 : K:\\ComfyUI_windows_portable\\ComfyUI\\output\\超分_N807_0009.mp4\n━━━━━━━━━━━━━━━━━━━━━━",
+        "bz_et_cumulative_time": "12分58秒",
+        "bz_video_only": true,
+        "bz_info_fields": 9,
+        "bz_info_has_path": true,
+        "bz_painter_fps": 48,
+        "bz_painter_frames": 723
+      },
+      "widgets_values": [
+        24,
+        "MP4 (H264/通用)",
+        "超分",
+        true,
+        "notify.mp3",
+        true,
+        "",
+        ""
+      ],
+      "widgets_values_named": {
+        "⏱️ 帧率": 24,
+        "📼 视频格式": "MP4 (H264/通用)",
+        "🏷️ 文件前缀": "超分",
+        "💾 保存元数据": true,
+        "🔔 提示音文件": "notify.mp3",
+        "🧹 出片后自动净化": true,
+        "📂 自定义保存路径": "",
+        "painter_preview": ""
+      }
+    },
+    {
+      "id": 811,
+      "type": "BanZhang_RouteSwitch",
+      "pos": [
+        5732.299102704638,
+        2510.979082806366
+      ],
+      "size": [
+        210,
+        130
+      ],
+      "flags": {},
+      "order": 30,
+      "mode": 0,
+      "inputs": [
+        {
+          "label": "输入1",
+          "name": "input_1",
+          "shape": 7,
+          "type": "*",
+          "link": 1113
+        },
+        {
+          "label": "输入2",
+          "name": "input_2",
+          "shape": 7,
+          "type": "*",
+          "link": 1115
+        }
+      ],
+      "outputs": [
+        {
+          "name": "输出",
+          "type": "*",
+          "links": [
+            1114
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "BanZhang_RouteSwitch"
+      },
+      "widgets_values": [
+        2,
+        1,
+        ""
+      ],
+      "widgets_values_named": {
+        "count": 2,
+        "selected": 1,
+        "路数控件": ""
+      }
+    },
+    {
+      "id": 823,
+      "type": "ManualSigmas",
+      "pos": [
+        4364.234150939027,
+        2917.918986252189
+      ],
+      "size": [
+        242.6402198470123,
+        68.09466698993492
+      ],
+      "flags": {
+        "disabled": false
+      },
+      "order": 12,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "SIGMAS",
+          "type": "SIGMAS",
+          "links": [
+            1135
+          ]
+        }
+      ],
+      "title": "4步",
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.42.0",
+        "Node name for S&R": "ManualSigmas"
+      },
+      "widgets_values": [
+        "1.000, 0.890, 0.699, 0.392, 0.0"
+      ],
+      "widgets_values_named": {
+        "sigmas": "1.000, 0.890, 0.699, 0.392, 0.0"
+      }
+    }
+  ],
+  "links": [
+    [
+      344,
+      254,
+      0,
+      262,
+      0,
+      "MODEL"
+    ],
+    [
+      359,
+      251,
+      0,
+      276,
+      1,
+      "VAE"
+    ],
+    [
+      362,
+      270,
+      0,
+      277,
+      2,
+      "CONDITIONING"
+    ],
+    [
+      441,
+      253,
+      0,
+      254,
+      0,
+      "MODEL"
+    ],
+    [
+      569,
+      398,
+      0,
+      253,
+      0,
+      "MODEL"
+    ],
+    [
+      638,
+      276,
+      0,
+      467,
+      2,
+      "AUDIO"
+    ],
+    [
+      642,
+      469,
+      0,
+      468,
+      2,
+      "AUDIO"
+    ],
+    [
+      644,
+      251,
+      0,
+      469,
+      1,
+      "VAE"
+    ],
+    [
+      648,
+      341,
+      0,
+      469,
+      0,
+      "LATENT"
+    ],
+    [
+      687,
+      491,
+      0,
+      468,
+      0,
+      "IMAGE"
+    ],
+    [
+      688,
+      341,
+      0,
+      491,
+      1,
+      "LATENT"
+    ],
+    [
+      689,
+      252,
+      0,
+      491,
+      0,
+      "VAE"
+    ],
+    [
+      691,
+      492,
+      0,
+      467,
+      0,
+      "IMAGE"
+    ],
+    [
+      692,
+      252,
+      0,
+      492,
+      0,
+      "VAE"
+    ],
+    [
+      709,
+      257,
+      0,
+      507,
+      0,
+      "H3_REFS"
+    ],
+    [
+      845,
+      252,
+      0,
+      592,
+      2,
+      "VAE"
+    ],
+    [
+      846,
+      251,
+      0,
+      592,
+      3,
+      "VAE"
+    ],
+    [
+      847,
+      507,
+      0,
+      592,
+      6,
+      "H3_REFS"
+    ],
+    [
+      848,
+      507,
+      1,
+      592,
+      7,
+      "STRING"
+    ],
+    [
+      850,
+      592,
+      3,
+      277,
+      3,
+      "LATENT"
+    ],
+    [
+      852,
+      592,
+      1,
+      270,
+      0,
+      "CONDITIONING"
+    ],
+    [
+      853,
+      592,
+      1,
+      277,
+      1,
+      "CONDITIONING"
+    ],
+    [
+      858,
+      592,
+      0,
+      431,
+      0,
+      "MODEL"
+    ],
+    [
+      874,
+      262,
+      0,
+      614,
+      0,
+      "MODEL"
+    ],
+    [
+      887,
+      277,
+      0,
+      276,
+      0,
+      "LATENT"
+    ],
+    [
+      888,
+      277,
+      0,
+      492,
+      1,
+      "LATENT"
+    ],
+    [
+      890,
+      391,
+      0,
+      341,
+      0,
+      "LATENT"
+    ],
+    [
+      911,
+      636,
+      0,
+      637,
+      0,
+      "RELAYVSR_MODEL"
+    ],
+    [
+      913,
+      637,
+      0,
+      558,
+      1,
+      "VIDEO"
+    ],
+    [
+      1036,
+      705,
+      0,
+      701,
+      0,
+      "IMAGE"
+    ],
+    [
+      1040,
+      258,
+      0,
+      264,
+      0,
+      "MODEL"
+    ],
+    [
+      1074,
+      592,
+      0,
+      277,
+      0,
+      "MODEL"
+    ],
+    [
+      568,
+      264,
+      0,
+      398,
+      0,
+      "MODEL"
+    ],
+    [
+      1078,
+      468,
+      1,
+      785,
+      0,
+      "VIDEO"
+    ],
+    [
+      1079,
+      785,
+      0,
+      637,
+      1,
+      "VIDEO"
+    ],
+    [
+      1069,
+      467,
+      0,
+      705,
+      0,
+      "IMAGE"
+    ],
+    [
+      1035,
+      252,
+      0,
+      705,
+      3,
+      "VAE"
+    ],
+    [
+      1030,
+      702,
+      0,
+      705,
+      4,
+      "MODEL"
+    ],
+    [
+      1031,
+      702,
+      1,
+      705,
+      5,
+      "CLIP"
+    ],
+    [
+      1084,
+      592,
+      1,
+      705,
+      2,
+      "CONDITIONING"
+    ],
+    [
+      1095,
+      614,
+      0,
+      592,
+      0,
+      "MODEL"
+    ],
+    [
+      1098,
+      256,
+      0,
+      592,
+      1,
+      "CLIP"
+    ],
+    [
+      1104,
+      277,
+      0,
+      705,
+      6,
+      "LATENT"
+    ],
+    [
+      1105,
+      467,
+      2,
+      393,
+      0,
+      "AUDIO"
+    ],
+    [
+      1110,
+      805,
+      0,
+      806,
+      1,
+      "VIDEO"
+    ],
+    [
+      1111,
+      806,
+      1,
+      807,
+      1,
+      "VIDEO"
+    ],
+    [
+      1112,
+      785,
+      1,
+      805,
+      1,
+      "VIDEO"
+    ],
+    [
+      1135,
+      823,
+      0,
+      277,
+      4,
+      "SIGMAS"
+    ],
+    [
+      1137,
+      262,
+      0,
+      705,
+      1,
+      "MODEL"
+    ],
+    [
+      1136,
+      262,
+      0,
+      391,
+      0,
+      "MODEL"
+    ],
+    [
+      862,
+      592,
+      2,
+      391,
+      1,
+      "CONDITIONING"
+    ],
+    [
+      1114,
+      811,
+      0,
+      391,
+      2,
+      "LATENT"
+    ],
+    [
+      1053,
+      282,
+      0,
+      391,
+      3,
+      "SIGMAS"
+    ],
+    [
+      542,
+      393,
+      0,
+      391,
+      4,
+      "H3_UPSCALE_PARAM"
+    ],
+    [
+      605,
+      393,
+      2,
+      391,
+      6,
+      "H3_TEMPORAL_PARAM"
+    ],
+    [
+      1113,
+      705,
+      3,
+      811,
+      0,
+      "LATENT"
+    ],
+    [
+      1115,
+      592,
+      13,
+      811,
+      1,
+      "LATENT"
+    ]
+  ],
+  "groups": [
+    {
+      "id": 1,
+      "title": "基础模型",
+      "bounding": [
+        1419.5117433584187,
+        2283.5413580024633,
+        583.4065967867007,
+        567.1125234111009
+      ],
+      "color": "#3f789e",
+      "flags": {}
+    },
+    {
+      "id": 2,
+      "title": "一采",
+      "bounding": [
+        4635.014713942114,
+        2379.771846492046,
+        1082.4293654317753,
+        648.1276898729661
+      ],
+      "color": "#3f789e",
+      "flags": {}
+    },
+    {
+      "id": 4,
+      "title": "二采",
+      "bounding": [
+        6043.209278776732,
+        2379.771846492046,
+        1502.8475269791124,
+        645.7269188160062
+      ],
+      "color": "#3f789e",
+      "flags": {}
+    },
+    {
+      "id": 8,
+      "title": "三采",
+      "bounding": [
+        7835.256560507639,
+        2400.112086718033,
+        1252.7801797350085,
+        624.8601765908834
+      ],
+      "color": "#3f789e",
+      "flags": {}
+    },
+    {
+      "id": 9,
+      "title": "修脸",
+      "bounding": [
+        6043.209278776732,
+        3053.637343523321,
+        1426.68985354924,
+        607.7455754350558
+      ],
+      "color": "#3f789e",
+      "flags": {}
+    },
+    {
+      "id": 10,
+      "title": "超分",
+      "bounding": [
+        7835.256560507639,
+        3067.9674915555092,
+        1252.7436471204228,
+        628.5130715267223
+      ],
+      "color": "#3f789e",
+      "flags": {}
+    }
+  ],
+  "config": {},
+  "extra": {
+    "ds": {
+      "scale": 0.6556135291458483,
+      "offset": [
+        -1815.1222187805668,
+        -2228.2084540122887
+      ]
+    },
+    "frontendVersion": "1.59.10",
+    "workflowRendererVersion": "LG",
+    "VHS_latentpreview": true,
+    "VHS_latentpreviewrate": 0,
+    "VHS_MetadataImage": true,
+    "VHS_KeepIntermediate": true,
+    "ue_links": [],
+    "links_added_by_ue": []
+  },
+  "version": 0.4,
+  "seed_widgets": {
+    "277": 0
+  }
+}

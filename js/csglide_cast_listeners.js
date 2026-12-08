@@ -309,7 +309,12 @@ export function installListeners(ui) {
     syncRefSizeToAll(); ui.render(); ui.commit();
   };
   ui.inVRef.onchange = () => { ui.st.ref_video_size = refSnap(+ui.inVRef.value || REF_MIN, REF_VIDEO_MAX); syncRefSizeToAll(); ui.render(); ui.commit(); };
-  ui.fpsRef.onchange = () => { ui.st.ref_video_fps = clampRefFps(+ui.fpsRef.value); ui.render(); ui.commit(); };
+  if (ui.selRefEnc) {
+    ui.selRefEnc.onchange = (v) => { ui.st.ref_encode_mode = v || "off"; ui.render(); ui.commit(); };
+  }
+  if (ui.selRefComp) {
+    ui.selRefComp.onchange = (v) => { ui.st.ref_video_compress = v || "off"; ui.render(); ui.commit(); };
+  }
 
 
   /* 编辑器已删（见「阶段 0 死代码清理」）：ta 的 input / pointerdown 两个监听

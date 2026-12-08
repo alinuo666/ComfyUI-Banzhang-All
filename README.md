@@ -63,7 +63,16 @@ The only case needing a separate agreement: bundling the code (or a modified ver
 
 Note: model weights carry their own license — the MiniMax H3 Community License has territory and revenue thresholds; confirm before commercial use. Third-party components listed in `NOTICE.md` (notably `_h3mc/`, GPLv3) are outside this authorization and keep their own terms.
 
+## Ready-made Workflows
+
+A ready-to-use three-pass workflow is included in [`workflows/`](workflows/) — download the JSON and drag it into ComfyUI.
+
 ## Changelog
+
+### 2026-12-08
+
+- New: a ready-made three-pass workflow in `workflows/` (`minimax h3-三采-1202.json`). All future workflow files will live in this folder.
+- 新增：成品三采工作流 `workflows/minimax h3-三采-1202.json`；以后工作流统一放这个目录。
 
 ### 2026-12-05 (2)
 
@@ -218,7 +227,16 @@ Please open a GitHub Issue and include your ComfyUI version plus the last lines 
 
 注意：模型权重有独立许可，MiniMax H3 Community License 含地域与营收门槛等限制，商用前请自行确认；`NOTICE.md` 所列第三方组件（尤其 `_h3mc/`，GPLv3）也不在可授权范围内，仍须遵守各自许可。
 
+## 成品工作流
+
+成品三采工作流已放进 [`workflows/`](workflows/) 目录，下载 JSON 直接拖进 ComfyUI 即可使用。
+
 ## 更新日志
+
+### 2026-12-08
+
+- 新增：成品三采工作流 `workflows/minimax h3-三采-1202.json`；以后工作流统一放这个目录。
+- New: a ready-made three-pass workflow in `workflows/` (`minimax h3-三采-1202.json`). All future workflow files will live in this folder.
 
 ### 2026-12-05（二）
 

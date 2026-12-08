@@ -1,6 +1,6 @@
 import { api } from "../../scripts/api.js";
 import { setCurrent } from "./bz_rack.js";
-import { blankState } from "./csglide_cast_core.js";
+import { FPS, alignFrames, blankState, headOverlapFrames, netOfTotal } from "./csglide_cast_core.js";
 import { createFilmMonitor } from "./csglide_film.js";
 import { el } from "./csglide_ui_kit.js";
 import { projectShots } from "./csglide_seg_projection.js";
@@ -292,6 +292,14 @@ export function installMonitor(ui) {
     /* 音频模式（有无主音轨）翻转时重渲染设置面板「时长」：它在逐段时长与
        「每段秒数·全片」之间切换（20261112 方案 B 合并）。 */
     onAudioModeChange: () => { if (ui.render) ui.render(); },
+    /* 拖入主音轨前把面板当前设好的「时长」（净长秒数）交给音频轴，避免无视面板设置退回默认 10 秒。 */
+    getDefaultSegSec: () => {
+      if (!ui.st) return 0;
+      const frames = alignFrames(ui.st.length);
+      const overN = headOverlapFrames(monitor, ui.st);
+      const netF = netOfTotal(frames, overN);
+      return Math.max(1, Math.round(netF / FPS));
+    },
     /* 点中某段 → 把它设为三个节点共享的「当前段」。
        文案台与媒体架轮询读它，于是切段时两边自动跟着切 —— ComfyUI 没有
        跨节点事件机制，走后端这份档案是最小的代价（几十字节的 JSON）。 */

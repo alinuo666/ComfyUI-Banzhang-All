@@ -299,6 +299,8 @@ export function blankState() {
     ref_video_fps: 24,
     /* 「放大重绘」（二采/三采共用）条件的参考档位倍数。1 = 跟随主档位。 */
     ref_scale_hd: 1,
+    ref_encode_mode: "video",
+    ref_video_compress: "balanced",
     pace: 2.5,          /* legacy: the speech-budget slider is gone, kept so old .h3.json still parses */
     prompt: "",
     slots: { first: {}, last: {}, images: mk(MAX_IMAGES), videos: mk(MAX_VIDEOS), audios: mk(MAX_AUDIOS) },
@@ -351,6 +353,8 @@ export function parseInitial(raw) {
   out.ref_video_size = normRefSize(d.ref_video_size, REF_VIDEO_MAX, "768");
   out.ref_video_fps = clampRefFps(d.ref_video_fps);
   out.ref_scale_hd = clampRefScale(d.ref_scale_hd);
+  out.ref_encode_mode = ["off", "video", "all"].includes(d.ref_encode_mode) ? d.ref_encode_mode : "video";
+  out.ref_video_compress = ["off", "light", "balanced", "strong"].includes(d.ref_video_compress) ? d.ref_video_compress : "balanced";
   /* 「整片」口输出开关：**只读运行时、不读存档**。它是「🎬 推送整片」按下
      那一瞬间才开、推送完立刻关的一次性开关，不是能留在工程里的设置——万一
      推送途中刷新 / 崩了，存档里可能残留 true，重载时必须无条件回到关，

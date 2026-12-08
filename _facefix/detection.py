@@ -423,14 +423,20 @@ def detect_scene_cuts(images):
     used_scenedetect = False
     try:
         from scenedetect.detectors import ContentDetector
+        try:
+            from ..core.banzhang_stream_util import make_scenedetect_stepper
+        except ImportError:
+            from core.banzhang_stream_util import make_scenedetect_stepper
         det = ContentDetector(threshold=27.0, min_scene_len=5)
+        step = make_scenedetect_stepper(det)
         for i in range(T):
             bgr = small[i][:, :, ::-1]
-            res = det.process_frame(i, bgr)
+            res = step(i, bgr)
             if res:
-                cuts.extend(int(c) for c in res)
+                cuts.extend(res)
         used_scenedetect = True
     except Exception:
+        cuts = []
         used_scenedetect = False
 
     if not used_scenedetect:

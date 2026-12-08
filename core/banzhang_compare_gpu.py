@@ -2,7 +2,9 @@
 
 from contextlib import ExitStack
 import ctypes
+from dataclasses import dataclass
 from fractions import Fraction
+from heapq import merge
 from itertools import chain, islice, repeat
 from pathlib import Path
 import io
@@ -10,6 +12,7 @@ import os
 
 import av
 from av.codec.hwaccel import HWAccel
+import numpy as np
 import torch
 import torch.nn.functional as F
 
@@ -29,15 +32,25 @@ def _tensor_frames(images):
     return images[..., :3]
 
 
-def _file_frames(stack, source, device, start=0, duration=0, crop=None):
+@dataclass
+class _AudioSpan:
+    source: object
+    start: Fraction
+    trim_end: Fraction | None
+    duration: Fraction | None = None
+
+
+def _stream_source(source):
     if isinstance(source, io.BytesIO):
-        source = io.BytesIO(source.getbuffer())
-    elif isinstance(source, Path):
-        source = str(source)
+        return io.BytesIO(source.getbuffer())
+    return str(source)
+
+
+def _file_frames(stack, source, device, start=0, duration=0, crop=None, audio_spans=None):
     # CUDA 已由 PyTorch 初始化。复用当前 context，DLPack 跨库共享显存。
     hwaccel = HWAccel("cuda", device=str(device.index), allow_software_fallback=False,
                       is_hw_owned=True, options={"current_ctx": "1", "primary_ctx": "0"})
-    container = stack.enter_context(av.open(source, hwaccel=hwaccel))
+    container = stack.enter_context(av.open(_stream_source(source), hwaccel=hwaccel))
     if not container.streams.video:
         raise ValueError("视频中没有画面轨。")
     stream = container.streams.video[0]
@@ -48,6 +61,7 @@ def _file_frames(stack, source, device, start=0, duration=0, crop=None):
     count = stream.frames if stream.frames and not (start or duration) else None
 
     def frames():
+        nonlocal audio_spans
         start_pts = int(start / stream.time_base)
         end_pts = int((start + duration) / stream.time_base) if duration else None
         if start_pts:
@@ -60,32 +74,49 @@ def _file_frames(stack, source, device, start=0, duration=0, crop=None):
                     break
             if frame.format.name != "cuda":
                 raise RuntimeError("解码器没有返回 CUDA 画面。")
+            if audio_spans is not None:
+                # 对齐实际进入对比的首帧，包含裁切落在两帧中间的情况。
+                origin = (frame.pts * frame.time_base if frame.pts is not None
+                          else start_pts * stream.time_base)
+                audio_spans.append(_AudioSpan(source, origin, None if end_pts is None
+                                             else end_pts * stream.time_base))
+                audio_spans = None
             yield frame, crop
 
     return iter(frames()), Fraction(fps), count, False
 
 
-def _source(stack, image, video, side, device):
+def _source(stack, image, video, side, device, audio_spans=None):
     from comfy_api import latest
 
     if (image is None) == (video is None):
         raise ValueError(f"图像对比器：{side} 侧请选择一路图像或视频。")
     try:
         if isinstance(video, (str, Path)):
-            return _file_frames(stack, video, device)
+            return _file_frames(stack, video, device, audio_spans=audio_spans)
         if isinstance(video, latest.VideoFromFile):
             start, duration = video.get_active_trim_window()
             # ComfyUI 暂无公开裁剪坐标读取方法。原生裁切结果已规范化。
             crop = getattr(video, "_VideoFromFile__crop", None)
-            return _file_frames(stack, video.get_stream_source(), device, start, duration, crop)
+            return _file_frames(stack, video.get_stream_source(), device, start, duration, crop, audio_spans)
         if isinstance(video, getattr(latest, "VideoFromList", ())):
             fps = video.get_frame_rate()
 
             def segments():
                 for clip in video.videos:
                     with ExitStack() as segment:
-                        frames, clip_fps, _, _ = _source(segment, None, clip, side, device)
-                        yield from _conform(frames, clip_fps, fps)
+                        clip_audio = [] if audio_spans is not None else None
+                        frames, clip_fps, _, _ = _source(segment, None, clip, side, device, clip_audio)
+                        conformed = _conform(frames, clip_fps, fps)
+                        if clip_audio is None:
+                            yield from conformed
+                        else:
+                            for index, frame in enumerate(conformed, 1):
+                                span = clip_audio[0]
+                                if index == 1:
+                                    audio_spans.append(span)
+                                span.duration = Fraction(index) / fps
+                                yield frame
 
             return iter(segments()), fps, None, False
         fps = None
@@ -101,6 +132,147 @@ def _source(stack, image, video, side, device):
         return iter(images), fps, len(images), fps is None and len(images) == 1
     except Exception as exc:
         raise ValueError(f"图像对比器：无法读取 {side} 侧。{exc}") from exc
+
+
+_AUDIO_RATE = 48_000
+
+
+def _file_audio(span, offset, duration):
+    end = span.start + duration
+    if span.trim_end is not None:
+        end = min(end, span.trim_end)
+    if end <= span.start:
+        return
+    with av.open(_stream_source(span.source)) as container:
+        # 与 ComfyUI 原生拆视频一致，跳过没有解码器的音轨。
+        stream = next((item for item in reversed(container.streams.audio) if item.codec_context is not None), None)
+        if stream is None:
+            return
+        # 音频从独立容器逐块读取，画面仍只由 NVDEC 解码一次。
+        resampler = av.AudioResampler(format="fltp", rate=_AUDIO_RATE)
+        start_sample = round(span.start * _AUDIO_RATE)
+        end_sample = round(end * _AUDIO_RATE)
+        offset_sample = round(offset * _AUDIO_RATE)
+        next_sample = round((stream.start_time or 0) * stream.time_base * _AUDIO_RATE)
+        for frame in chain(container.decode(stream), (None,)):
+            for block in resampler.resample(frame):
+                sample = (round(block.pts * block.time_base * _AUDIO_RATE)
+                          if block.pts is not None else next_sample)
+                next_sample = sample + block.samples
+                if sample >= end_sample:
+                    return
+                first = max(0, start_sample - sample)
+                stop = min(block.samples, end_sample - sample)
+                if first < stop:
+                    position = offset_sample + sample + first - start_sample
+                    yield position, block.layout, block.to_ndarray()[:, first:stop]
+
+
+def _audio_blocks(video, spans, duration):
+    from comfy_api import latest
+
+    if isinstance(video, latest.VideoFromComponents):
+        audio = video.get_components().audio
+    else:
+        audio = getattr(video, "complete_audio", None)
+    if audio is not None:
+        waveform, rate = audio["waveform"][0], int(audio["sample_rate"])
+        waveform = waveform[:, :round(duration * rate)]
+        layout = av.AudioLayout(f"{waveform.shape[0]}c")
+        cursor = 0
+        resampler = av.AudioResampler(format="fltp", rate=_AUDIO_RATE)
+        for chunk in chain(waveform.split(4096, dim=-1), (None,)):
+            if chunk is not None:
+                if not chunk.numel():
+                    continue
+                chunk = av.AudioFrame.from_ndarray(chunk.detach().float().cpu().contiguous().numpy(),
+                                                   format="fltp", layout=layout)
+                chunk.sample_rate = rate
+            for block in resampler.resample(chunk):
+                samples = block.to_ndarray()[:, :round(duration * _AUDIO_RATE) - cursor]
+                if samples.size:
+                    yield cursor, block.layout, samples
+                    cursor += samples.shape[-1]
+        return
+
+    offset = Fraction()
+    for span in spans:
+        length = min(span.duration if span.duration is not None else duration, duration - offset)
+        if length <= 0:
+            break
+        yield from _file_audio(span, offset, length)
+        offset += length
+
+
+def _audio_packets(stream, blocks):
+    cursor = 0
+    layout = stream.layout
+
+    def encode(samples, source_layout):
+        nonlocal cursor
+        frame = av.AudioFrame.from_ndarray(np.ascontiguousarray(samples), format="fltp", layout=source_layout)
+        frame.sample_rate = _AUDIO_RATE
+        frame.time_base = Fraction(1, _AUDIO_RATE)
+        frame.pts = cursor
+        cursor += frame.samples
+        if source_layout.name != layout.name:
+            converter = av.AudioResampler(format="fltp", layout=layout, rate=_AUDIO_RATE)
+            yield from chain.from_iterable(stream.encode(block) for block in converter.resample(frame))
+        else:
+            yield from stream.encode(frame)
+
+    for start, source_layout, samples in blocks:
+        while cursor < start:
+            # 中间静音段必须保留，否则拼接视频后面的声音会提前。
+            silence = np.zeros((layout.nb_channels, min(start - cursor, 4096)), dtype=np.float32)
+            yield from encode(silence, layout)
+        samples = samples[:, cursor - start:]
+        if samples.size:
+            yield from encode(samples, source_layout)
+    yield from stream.encode(None)
+
+
+def _mux_audio(path, video_a, video_b, spans_a, spans_b, duration):
+    target = path.with_name("result_audio.mp4")
+    with ExitStack() as stack:
+        for side, video, spans in (("A", video_a, spans_a), ("B", video_b, spans_b)):
+            blocks = _audio_blocks(video, spans, duration)
+            stack.callback(blocks.close)
+            try:
+                first = next(blocks, None)
+            except av.error.FFmpegError as exc:
+                raise RuntimeError(f"图像对比器：无法读取 {side} 侧音轨。{exc}") from exc
+            if first is not None:
+                break
+        else:
+            return
+
+        source = stack.enter_context(av.open(str(path)))
+        output = stack.enter_context(av.open(str(target), "w", options={"movflags": "+faststart"}))
+        video_stream = output.add_stream_from_template(source.streams.video[0])
+        audio_stream = output.add_stream("aac", rate=_AUDIO_RATE)
+        layout = first[1]
+        audio_stream.layout = (layout.name if not layout.name.endswith(" channels")
+                               else f"{layout.nb_channels}c")
+        audio_stream.bit_rate = max(128_000, 96_000 * layout.nb_channels)
+
+        def video_packets():
+            for packet in source.demux(video=0):
+                if packet.size:
+                    packet.stream = video_stream
+                    yield packet
+
+        def packet_time(packet):
+            return packet.dts * packet.time_base
+
+        audio_packets = _audio_packets(audio_stream, chain((first,), blocks))
+        # 合并已编码数据包，避免全段视频在封装器里等待音频。
+        try:
+            for packet in merge(video_packets(), audio_packets, key=packet_time):
+                output.mux(packet)
+        except av.error.FFmpegError as exc:
+            raise RuntimeError(f"图像对比器：无法写入 {side} 侧音轨。{exc}") from exc
+    target.replace(path)
 
 
 def _conform(frames, source_fps, target_fps):
@@ -272,8 +444,10 @@ def compare_cuda(image_a, image_b, video_a, video_b, mode, directory, keep_image
         # 在打开 NVDEC/NVENC 前确保当前线程已有 PyTorch CUDA context。
         cuda_stream = torch.cuda.current_stream(device)
         torch.empty(0, device=device)
-        a, fps_a, na, still_a = _source(stack, image_a, video_a, "A", device)
-        b, fps_b, nb, still_b = _source(stack, image_b, video_b, "B", device)
+        spans_a = [] if keep_video else None
+        spans_b = [] if keep_video else None
+        a, fps_a, na, still_a = _source(stack, image_a, video_a, "A", device, spans_a)
+        b, fps_b, nb, still_b = _source(stack, image_b, video_b, "B", device, spans_b)
         fps = fps_a or fps_b or Fraction(24)
         ratio = fps_b / fps_a if fps_a and fps_b else Fraction(1)
         pairs = _pairs(a, b, ratio, still_a, still_b)
@@ -347,4 +521,6 @@ def compare_cuda(image_a, image_b, video_a, video_b, mode, directory, keep_image
             images = torch.cat(([images] if images is not None else []) + overflow)
         elif images is not None:
             images = images[:count]
-        return images, count, fps, (w, h), (preview_w, preview_h)
+    if keep_video:
+        _mux_audio(directory / "result.mp4", video_a, video_b, spans_a, spans_b, Fraction(count) / fps)
+    return images, count, fps, (w, h), (preview_w, preview_h)

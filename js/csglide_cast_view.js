@@ -105,7 +105,7 @@ export function installView(ui) {
       const sec = ui.monitor.getSegSec();
       ui.inLen.step = "1"; ui.inLen.min = "1";
       if (document.activeElement !== ui.inLen) ui.inLen.value = String(sec);
-      ui.lenNote.innerHTML = `<b>每段 ${sec} 秒 · 全片</b> · 改这里＝按每段秒数把主音轨重切、自动定段数`;
+      ui.lenNote.innerHTML = `<b title="改这里＝按每段秒数把主音轨重切、自动定段数">每段 ${sec} 秒 · 全片</b>`;
       if (ui.lenRange) { ui.lenRange.min = "1"; ui.lenRange.max = "29"; ui.lenRange.step = "1"; ui.lenRange.value = String(sec); }
       ui.cmdTime.innerHTML = `<span class="mval">${sec}</span><span class="munit">s/段</span>`;
       ui.cmdTime.title = `有主音轨：时长＝每段秒数（全片），改它重切全片`;
@@ -153,16 +153,12 @@ export function installView(ui) {
       ui.advScaleNote.innerHTML = `<b>不额外编码</b>`;
     }
     renderRefControl(ui.selVRef, ui.inVRef, ui.vrefNote, ui.st.ref_video_size, canvasLong, REF_VIDEO_MAX);
-    ui.fpsRef.value = ui.st.ref_video_fps;
-    /* 数值已显示在输入框里，读出位不再回显"21 fps"这类重复——只保留状态提示；
-       单位语义由行首的"抽帧帧率"四字承担。 */
-    ui.fpsNote.innerHTML = ui.st.ref_video_fps >= REF_FPS_MAX
-      ? `<b>不抽帧</b>`
-      : `<b>省显存</b>`;
+    if (ui.selRefEnc) ui.selRefEnc.value = ui.st.ref_encode_mode || "video";
+    if (ui.selRefComp) ui.selRefComp.value = ui.st.ref_video_compress || "balanced";
 
     /* 宽度按本轮回显的实际字数统一刷新：input 事件只在用户敲键时触发，
        预设下拉改长度、吸附回显、加载工程都会绕过它，窄框下长值就又被截断。 */
-    for (const inp of [ui.inW, ui.inH, ui.inLen, ui.inRef, ui.inScale, ui.inVRef, ui.fpsRef]) ui.autoWidth(inp);
+    for (const inp of [ui.inW, ui.inH, ui.inLen, ui.inRef, ui.inScale, ui.inVRef]) ui.autoWidth(inp);
 
 
     /* 「整片潜空间」口 20261102 改成轴头一次性按钮，面板上已无对应控件，
