@@ -39,6 +39,10 @@ The codes below are **donation QR codes**; the WeChat QR code in "Contact & Upda
 
 <a href="assets/mv-studio.png"><img src="assets/mv-studio.png" width="560" alt="MV production"></a>
 
+**Image-driven generation**: multi-image references flow through Director Studio to drive H3 video output.
+
+<a href="assets/image-driven.jpg"><img src="assets/image-driven.jpg" width="560" alt="Image-driven generation"></a>
+
 ## External Components & Licenses
 
 - **Model mirrors**: the author keeps all models required by this pack in one place, ready to download:
@@ -202,6 +206,10 @@ Please open a GitHub Issue and include your ComfyUI version plus the last lines 
 **MV 视频制作**：4 段续写配合音频波形，按节拍排片与逐段预览。
 
 <a href="assets/mv-studio.png"><img src="assets/mv-studio.png" width="560" alt="MV 视频制作"></a>
+
+**图片驱动生成**：多张参考图经导演台驱动 H3 视频产出。
+
+<a href="assets/image-driven.jpg"><img src="assets/image-driven.jpg" width="560" alt="图片驱动生成"></a>
 
 ## 外部组件与许可说明
 

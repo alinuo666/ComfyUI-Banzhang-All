@@ -50,6 +50,10 @@ def payload(panel, result, refs, state, stage, mode, report, prompt="", source_f
         guide_key += ":track-recovery-v1"
     if mode == "骨骼引导":
         guide_key += ":adaptive-blocks-v3"
+    source_sequence = frame_files(source_frames, "source:" + state["source_key"]) if source_frames is not None else None
+    guide_sequence = None
+    if stage != "识别人物":
+        guide_sequence = source_sequence if result[4] is source_frames else frame_files(result[4], guide_key)
     return {
         "panels": panel["frames"],
         "indices": indices,
@@ -66,8 +70,8 @@ def payload(panel, result, refs, state, stage, mode, report, prompt="", source_f
         "stage": stage,
         "mode": mode,
         "prompt": prompt,
-        "source_sequence": frame_files(source_frames, "source:" + state["source_key"]) if source_frames is not None else None,
-        "guide_sequence": frame_files(result[4], guide_key) if stage != "识别人物" else None,
+        "source_sequence": source_sequence,
+        "guide_sequence": guide_sequence,
     }
 
 

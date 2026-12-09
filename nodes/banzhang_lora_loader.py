@@ -38,11 +38,13 @@ v2.3 MiniMax-H3 官方 LoRA 支持：
 """
 
 import json
+from importlib import import_module
 
 import comfy
 import comfy.lora
 import comfy.lora_convert
 import comfy.model_base
+import comfy.patcher_extension
 import comfy.sd
 import comfy.utils
 import comfy.model_management
@@ -133,6 +135,52 @@ def _apply_lora_to_model(model, lora_sd, strength):
     new_modelpatcher = model.clone()
     applied = new_modelpatcher.add_patches(loaded, strength)
     return new_modelpatcher, len(applied)
+
+
+def _anyflow_weights(raw):
+    weights = raw.get("ema", raw)
+    if isinstance(weights, dict) and any(
+        key.removeprefix("base_model.model.").startswith((
+            "proj_out.basis_proj.lora_", "audio_proj_out.basis_proj.lora_"
+        ))
+        for key in weights
+    ):
+        return weights
+    return None
+
+
+def _apply_anyflow_to_model(model, weights, strength):
+    from nodes import NODE_CLASS_MAPPINGS
+
+    loader = NODE_CLASS_MAPPINGS.get("AnyFlow2LoraLoader")
+    if loader is None:
+        raise RuntimeError("AnyFlow 2.0 插件未加载。请确认插件已启用，并完整重启 ComfyUI。")
+    anyflow = import_module(loader.__module__)
+    if not all(hasattr(anyflow, name) for name in ("lora_patches", "BasisHead", "patch_wrapper")):
+        raise RuntimeError("当前 AnyFlow 2.0 插件版本缺少兼容接口，请检查官方 anyflow2-comfyui 分支。")
+
+    if not isinstance(model.model, comfy.model_base.MiniMaxH3):
+        raise ValueError("AnyFlow 2.0 H3 LoRA 需要对应的 MiniMax-H3 音视频底模。")
+    dm = model.model.diffusion_model
+    if dm.final_layer.audio_out is None or dm.final_layer.pdd_steps != 1:
+        raise ValueError("AnyFlow 2.0 需要带音频输出且未内置 PDD 堆叠输出头的 H3 底模。")
+    options = model.model_options.get("transformer_options", {})
+    if options.get("anyflow2_head") is not None:
+        raise ValueError("当前模型已加载 AnyFlow 2.0，同一条模型链只保留一个启用的 AnyFlow LoRA。")
+
+    # 复用官方 QKV/MLP 切片映射和音视频输出头，保持管理器现有的文件读取缓存。
+    inner = dm.blocks[0].attn.out_proj.weight.shape[1]
+    ffn = dm.blocks[0].mlp.fc2.weight.shape[1]
+    entries, key_map, heads = anyflow.lora_patches(weights, inner, ffn)
+    patches = comfy.lora.load_lora(entries, key_map)
+    patched = model.clone()
+    applied = patched.add_patches(patches, strength)
+    missed = set(patches) - set(applied)
+    if missed:
+        raise ValueError(f"有 {len(missed)} 处 AnyFlow 补丁在当前底模中找不到对应权重。")
+    patched.model_options.setdefault("transformer_options", {})["anyflow2_head"] = anyflow.BasisHead(heads, strength)
+    patched.add_wrapper(comfy.patcher_extension.WrappersMP.DIFFUSION_MODEL, anyflow.patch_wrapper)
+    return patched, len(applied)
 
 
 def _has_text_encoder_weights(lora_sd):
@@ -271,6 +319,8 @@ class BanZhang_LoRA_VramSafe:
     DiT 上，用本节点完全正确、不会丢东西。
   · 显存占用与原生 LoRA 完全一致（实时融合，只存低秩增量），不产生额外
     完整权重副本。
+  · 安装并启用官方 AnyFlow 2.0 插件后，可直接选 H3 AnyFlow 2.0 .pt，
+    自动应用分层权重和音视频输出头。采样连接对应模式的 AnyFlow 2.0 Sigmas。
 
 用法：串在模型加载器之后、采样器(或 H3-SLA 节点)之前。
 """
@@ -324,7 +374,8 @@ class BanZhang_LoRA_VramSafe:
                 if lora is None:
                     lora = comfy.utils.load_torch_file(lora_path, safe_load=True)
                     # int8 逐行量化 LoRA 先反量化回 fp16，再走原生补丁路径
-                    lora = dequant_int8_lora(lora)
+                    if _anyflow_weights(lora) is None:
+                        lora = dequant_int8_lora(lora)
                     self._lora_cache[lora_path] = lora
             except Exception as e:
                 raise RuntimeError(
@@ -335,11 +386,15 @@ class BanZhang_LoRA_VramSafe:
                 ) from e
 
             # ---- 检测是否含「文字理解」权重（本节点不加载，需告警）----
-            te_warn = _has_text_encoder_weights(lora)
+            anyflow_weights = _anyflow_weights(lora)
+            te_warn = anyflow_weights is None and _has_text_encoder_weights(lora)
 
             # ---- 实时融合（一次扫描）----
             try:
-                current, matched = _apply_lora_to_model(current, lora, strength)
+                if anyflow_weights is None:
+                    current, matched = _apply_lora_to_model(current, lora, strength)
+                else:
+                    current, matched = _apply_anyflow_to_model(current, anyflow_weights, strength)
             except Exception as e:
                 raise RuntimeError(
                     f"❌ LoRA 应用失败 [{idx}] {file}{tag}\n   原因：{e}"
@@ -354,8 +409,9 @@ class BanZhang_LoRA_VramSafe:
                     f"   没有任何权重被应用。请换成对应模型的 LoRA。"
                 )
 
+            output_heads = "，已启用 AnyFlow 2.0 音视频输出头" if anyflow_weights is not None else ""
             lines.append(
-                f"▸ [{idx}] ✅ {file}{tag} 强度 {strength:.2f}  +{matched} 处补丁")
+                f"▸ [{idx}] ✅ {file}{tag} 强度 {strength:.2f}  +{matched} 处补丁{output_heads}")
             if te_warn:
                 lines.append(
                     f"     ⚠️ 该 LoRA 含「文字理解」权重，本节点不加载（只改画面部分）")

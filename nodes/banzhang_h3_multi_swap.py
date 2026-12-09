@@ -16,7 +16,7 @@ class BanZhangH3MultiCharacterSwap:
 
     @classmethod
     def IS_CHANGED(cls, **kwargs):
-        return "shot-overlap-face-reentry-v3"
+        return "shot-overlap-face-reentry-v3-native-audio-guide"
 
     @classmethod
     def INPUT_TYPES(cls):
@@ -63,13 +63,14 @@ class BanZhangH3MultiCharacterSwap:
         need = []
         pic_vals = {1: picture_1, 2: picture_2, 3: picture_3}
         if guide_mode == "单人直出":
+            audio_drive = assets.options(selection).get("audio_drive", False)
             if picture_1 is None:
                 need.append("picture_1")
             if h3_clip is None:
                 need.append("h3_clip")
             if video_vae is None:
                 need.append("video_vae")
-            if audio_vae is None:
+            if audio_drive and audio_vae is None:
                 need.append("audio_vae")
         else:
             if sam3_model is None:
@@ -77,6 +78,7 @@ class BanZhangH3MultiCharacterSwap:
             if sam3_clip is None:
                 need.append("sam3_clip")
             if stage != "识别人物":
+                raw_sel = {}
                 try:
                     raw_sel = json.loads(selection or "{}")
                     active = session.active_slots(raw_sel) if isinstance(raw_sel, dict) else []
@@ -97,7 +99,7 @@ class BanZhangH3MultiCharacterSwap:
                         need.append("h3_clip")
                     if video_vae is None:
                         need.append("video_vae")
-                    if audio_vae is None:
+                    if isinstance(raw_sel, dict) and raw_sel.get("audio_drive") and audio_vae is None:
                         need.append("audio_vae")
         links = ((kw.get("prompt") or {}).get(str(kw.get("unique_id"))) or {}).get("inputs", {})
         return [name for name in need if isinstance(links.get(name), list)] if kw.get("prompt") else need
@@ -144,8 +146,8 @@ class BanZhangH3MultiCharacterSwap:
             if audio_vae is None:
                 raise ValueError("已开启「音频驱动」对口型，请先连接 H3 音频 VAE（minimax_h3_audio_vae_fp32）到「音频 VAE」端口。")
             driver_audio = source_audio
-        refs = [picture_1, picture_2, picture_3]
-        for i in range(3):
+        refs = [picture_1] if guide_mode == "单人直出" else [picture_1, picture_2, picture_3]
+        for i in range(len(refs)):
             if refs[i] is None and str(i + 1) in uploads:
                 refs[i] = assets.load_reference(uploads[str(i + 1)])
         for i, img in enumerate(refs, 1):
@@ -165,18 +167,17 @@ class BanZhangH3MultiCharacterSwap:
             prev_tail, prev_seg_idx = ShotOverlap.load_prev_tail_from_manifest(shot_manifest, h, w)
             pos, latent, text = backend.encode(
                 h3_clip, video_vae, source_frames, "单人直出", [refs[0]] if refs[0] is not None else [], n, h, w,
-                audio_vae=audio_vae, driver_audio=driver_audio, custom_prompt=custom_prompt,
+                audio_vae=audio_vae if driver_audio is not None else None, driver_audio=driver_audio,
+                custom_prompt=custom_prompt,
                 ref_image_size=ref_size_arg, ref_encode_mode=ref_encode_mode,
                 prev_tail=prev_tail, prev_seg_index=prev_seg_idx,
             )
             empty_mask = torch.zeros((n, h, w), dtype=torch.float32)
             report = {"mode": "单人直出", "engine": "native_h3_guide", "audio_drive": audio_drive, "active_subjects": [1], "cuts": []}
-            state = {"source_key": session.tensor_digest(source_frames), "frames": {}, "approval": "single",
-                     "uploads": uploads, "audio_drive": audio_drive,
-                     "detect_prompt": detect_prompt, "custom_prompt": custom_prompt}
+            state = {**raw_sel, "source_key": session.tensor_digest(source_frames)}
             panel = {"indices": [0], "frames": [], "count": n, "timeline": [], "lost": []}
             ui = preview.payload(panel, (empty_mask, source_frames, source_frames, "{}", source_frames),
-                                 refs, state, "构建替换条件", guide_mode, report, text, source_frames=source_frames)
+                                 [refs[0], None, None], state, "构建替换条件", guide_mode, report, text, source_frames=source_frames)
             return {"ui": {"bz_h3_multiswap": [ui]},
                     "result": (pos, latent, source_frames, empty_mask, text, source_frames, source_audio,
                                float(fps), json.dumps(report, ensure_ascii=False))}

@@ -1192,38 +1192,12 @@ def pick(video, sam_model, sam_clip, state, mode, detect, threshold, strip_frame
     return (union_mask, guide_video, guide_video, json.dumps(report, ensure_ascii=False), guide_video, guide_video, slot_masks), panel, report
 
 
-def _lock_audio_stream(latent, audio_vae, driver_audio):
-    from comfy.nested_tensor import NestedTensor
-    from comfy_extras.nodes_minimax_h3 import AUDIO_LATENT_FPS
-    from comfy_extras.nodes_audio import VAEEncodeAudio
-
-    video, audio = latent["samples"].unbind()
-    sample_rate = driver_audio["sample_rate"]
-    waveform = driver_audio["waveform"][:1]
-    length = round(audio.shape[-1] * sample_rate / AUDIO_LATENT_FPS)
-    waveform = torch.nn.functional.pad(waveform, (0, length - waveform.shape[-1]))
-    encoded = _unpack(VAEEncodeAudio.execute(
-        vae=audio_vae, audio={"waveform": waveform, "sample_rate": sample_rate},
-    ))[0]["samples"]
-    if encoded.shape[:-1] != audio.shape[:-1] or encoded.shape[-1] < audio.shape[-1]:
-        raise ValueError("音频驱动编码与 H3 声音流不匹配，请检查音频 VAE。")
-    encoded = encoded[..., :audio.shape[-1]].to(audio)
-    return {
-        **latent,
-        "samples": NestedTensor((video, encoded)),
-        "noise_mask": NestedTensor((
-            video.new_ones((video.shape[0], 1, *video.shape[2:])),
-            audio.new_zeros((audio.shape[0], 1, *audio.shape[2:])),
-        )),
-    }
-
-
 def encode(clip, vae, guide, mode, refs, n, h, w, audio_vae=None, driver_audio=None, custom_prompt="",
            ref_image_size="match", slot_masks=None, active_subjects=None, ref_encode_mode="TAEH3引导加速",
            prev_tail=None, prev_seg_index=None):
     """使用 ComfyUI 原生 MiniMaxH3ReferenceToVideo + MiniMaxH3AddGuide 构建条件（零 BFSNodes 依赖）。
     - 当 custom_prompt 非空时，允许不提供参考图，直接按提示词替换物品/角色；
-    - 音频驱动写入采样声音流并锁噪；
+    - 音频驱动使用 H3 的时间轴条件，原音由节点独立透传；
     - ref_image_size 支持 'match'（默认快）与 'max'（高清参考图，防长视频/快动作服装串色）。
     """
     from comfy_extras.nodes_minimax_h3 import MiniMaxH3AddGuide, MiniMaxH3ReferenceToVideo
@@ -1316,7 +1290,11 @@ def encode(clip, vae, guide, mode, refs, n, h, w, audio_vae=None, driver_audio=N
             pos_out = guided[0]
 
         if driver_audio is not None:
-            latent = _lock_audio_stream(latent, audio_vae, driver_audio)
+            # 硬锁音频会改变 H3 音视频联合去噪，同一素材长段实测会压制角色参考。
+            pos_out = _unpack(MiniMaxH3AddGuide.execute(
+                positive=pos_out, latent=latent, frame_idx=0, audio_vae=audio_vae, audio=driver_audio,
+            ))[0]
+            print("[H3 多角色替换] 已启用时间轴音频引导，从本段第 1 帧开始驱动口型。")
         if tail_ov > 0 and prev_tail is not None:
             seg_label = f"第 {prev_seg_index} 段" if prev_seg_index is not None else "上一段"
             enc_label = "TAEH3" if _used_tae_guide else "原VAE"

@@ -518,6 +518,7 @@ export function installRun(ui) {
   async function startRenderAll(mode, scope) {
     /* 折叠态下 .bzf-view 是 display:none，逐帧预览看不见；全部渲染时强制展开。 */
     try { ui.monitor.setMode?.("normal"); } catch { /* 监视器尚未就绪 */ }
+    if (!(await ui.ensureFirstShot({ validate: true }))) return;
     const p = ui.proj();
     /* 段数硬闸（20261107）：档案有 N 段、工程只有 M 段 = 有段没登记进工程，
        排队集合本身就不全 —— 这时"顺手补齐"是补丁，会掩盖创建端的错。
@@ -529,10 +530,6 @@ export function installRun(ui) {
         + "再点全部渲染。";
       ui.setRunResult(false, msg);
       ui.lanesFlash?.(msg);
-      return;
-    }
-    if (!p.shots.length) {
-      ui.lanesFlash("本工程还没有任何分段 —— 先在成片监视器里点「＋ 接第一段」");
       return;
     }
     scope = scope || "all";
@@ -724,6 +721,7 @@ export function installRun(ui) {
      抛错即整轮中断。 */
   async function runSegment(previous, mode, i, k, previousFailed = false) {
     const p = ui.proj();
+    if (!p.shots[i]?.clip) throw new Error("当前段尚未绑定档案，请同步后再运行");
     ui.run.i = i; ui.run.k = k; ui.run.note = ""; ui.run.pid = null;
     paintRun();
     switchTo(i);
@@ -1260,19 +1258,18 @@ export function installRun(ui) {
     /* force = 真删（连磁盘上的成片 / 潜空间 / 波形一起清）。
        clip id 还没有（登记失败/被还原）也照删 —— 后端按分段 uid 反查档案
        条目；留着不删的话，删到剩一段底栏也还是 6 段的总时长。 */
-    const data = await ui.unregisterShot(s, true);
+    const removal = ui.unregisterShot(s, true);
+    if (!p.shots.length) {
+      await ui.restoreDefaultShot(removal);
+    }
+    const data = await removal;
     if (data && data.removed) {
       const n = (data.files || []).length;
       ui.lanesFlash(`已删除第 ${i + 1} 段「${label}」`
         + (n ? `（连同 ${n} 个档案文件）` : "")
         + "　·　删掉的文件不可恢复，分段配置也一起删了（撤销已删除）");
     }
-    /* 时间轴永远保底一段（20261010 用户定）：删掉最后一段的瞬间自动补一个
-       **默认初始设置**的新段 —— 空轴不是合法状态：没有段块，悬停工具条、
-       接缝插入点、右键菜单全部没有落点，交互整条断掉。
-       （「删空清档案残留」的旧逻辑随之移除：删光马上有新段顶上，档案里的
-       残留段用悬停 ✕ 或右键逐个清理。） */
-    if (!p.shots.length) ui.restoreDefaultShot();
+
   }
 
 

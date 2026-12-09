@@ -112,7 +112,11 @@ function buildUI(node) {
      可变状态（ui.st / ui.run / …）在两边都是同一个字段，不会各存一份。 */
   const ui = { node, app, api };
   /* 历史旧工程切换：菜单点击时调用，复用状态库的整包加载/灌库通道。 */
-  ui.switchToProject = (name) => switchToProject(node, name);
+  ui.switchToProject = async (name) => {
+    const changed = await switchToProject(node, name);
+    if (changed) await ui.ensureFirstShot();
+    return changed;
+  };
   /* 拖入视频还原：后端把原片整份档案复制到新片名之后，按复制来的档案重建
      工程对象（与 switchToProject 同一条重建路径，区别是不 stash —— 见
      bz_project_sync.adoptCopiedProject 的注释）。 */
@@ -187,6 +191,13 @@ function buildUI(node) {
   installShots(ui);
   installRun(ui);
   installSync(ui);
+  const runCurrentButton = ui.stageFlowWrap.querySelector(".bzf-run");
+  const runCurrent = runCurrentButton.onclick;
+  runCurrentButton.onclick = async (event) => {
+    event.stopPropagation();
+    if (ui.run || app.processingQueue || runCurrentButton.disabled) return;
+    if (await ui.ensureFirstShot({ validate: true })) await runCurrent(event);
+  };
   installTakes(ui);
   installReview(ui);
   installHistory(ui);
@@ -691,28 +702,12 @@ app.registerExtension({
          并启动热重载自愈。600ms 等三节点 widget/gmr 就位，hydrate 内部还有
          就绪等待，双重保险。 */
       this.BZ_BAG_VERSION = BZ_BAG_VERSION;
-      const boot = () => {
-        try { hydrateFromStore(this); startSelfHeal(this); } catch (_) {}
-        /* 保底一段：读档 / 拖入视频 / 打开空工程都从 boot 过。
-           守卫只在缺段或缺登记时动手，已有段且档案齐全一行不动。 */
-        void this.h3ui?.ensureFirstShot?.();
-        /* 撤销（Ctrl+Z）也走 onConfigure：properties 里的工程镜像会回到
-           删段之前（幽灵段绑着已不存在的 clip id），而档案条目与磁盘文件
-           删了就是删了 —— 撤销不会把它们变回来。轴上"两段之间空出一段
-           幽灵宽度"就是这么来的（F5 才自愈 = 载入路径有对账、撤销路径没有）。
-           这里补一次 monitor.refresh：段身份对账（reconcileSegmentIdentity）+
-           film_summary 重拉全在它里面，让撤销和 F5 走同一套账（20261104）。
-           refresh 自带 0.8s 结果缓存，正常载入多调这一次不心疼；失败静默 ——
-           3 秒轮询自愈还兜着。 */
-        /* 档案拉回来之后再跑一次守卫：第一次调用时 clipCount 还是 -1，
-           「工程有段、档案没登记」这条洞判不出来。挂在 refresh 的 Promise 上，
-           只跑这一次低频时机，不进 render / 画段回调（20261108 按钮点不动的教训）。 */
-        try {
-          const r = this.h3ui?.monitor?.refresh?.();
-          if (r && typeof r.then === "function") {
-            r.then(() => void this.h3ui?.ensureFirstShot?.()).catch(() => {});
-          }
-        } catch (_) {}
+      const boot = async () => {
+        const ui = this.h3ui;
+        if (!ui) return;
+        startSelfHeal(this);
+        const hydrate = hydrateFromStore(this);
+        await ui.ensureFirstShot({ after: hydrate });
       };
       /* 视频还原出来的这一页要先换成独立片名，再让工程库回灌：否则库按旧
          片名把现场盖成「现在的值」，而且这一页的写回会污染原工程。改名是

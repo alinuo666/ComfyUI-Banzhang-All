@@ -225,7 +225,7 @@ export function installConflict(ui) {
     /* 新代际即时广播：媒体架 / 文案台立刻清空，不再等 1~3 秒轮询（20261012）。 */
     try { emitCastChange({ name, gen, clip: "", reason: "project" }); } catch (_) {}
     /* 自动建一个空白第一段：不继承班底 / 素材 / 提示词 */
-    ui.restoreDefaultShot(true);
+    if (!(await ui.restoreDefaultShot())) return;
     ui.lanesFlash(n
       ? `已新建「${name}」—— 旧工程「${oldName || "当前工程"}」的 ${n} 段已关闭（不可恢复）`
       : `已新建「${name}」`);
