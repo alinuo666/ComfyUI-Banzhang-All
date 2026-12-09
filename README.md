@@ -43,6 +43,10 @@ The codes below are **donation QR codes**; the WeChat QR code in "Contact & Upda
 
 <a href="assets/image-driven.jpg"><img src="assets/image-driven.jpg" width="560" alt="Image-driven generation"></a>
 
+**Seamless multi-segment continuation**: timeline-aligned chaining with per-segment parameters and one-click full-film render.
+
+<a href="assets/seamless-continuation.jpg"><img src="assets/seamless-continuation.jpg" width="560" alt="Seamless multi-segment continuation"></a>
+
 ## External Components & Licenses
 
 - **Model mirrors**: the author keeps all models required by this pack in one place, ready to download:
@@ -210,6 +214,10 @@ Please open a GitHub Issue and include your ComfyUI version plus the last lines 
 **图片驱动生成**：多张参考图经导演台驱动 H3 视频产出。
 
 <a href="assets/image-driven.jpg"><img src="assets/image-driven.jpg" width="560" alt="图片驱动生成"></a>
+
+**多段无缝续接**：时间轴对齐续写，逐段参数独立，一键渲染全片。
+
+<a href="assets/seamless-continuation.jpg"><img src="assets/seamless-continuation.jpg" width="560" alt="多段无缝续接"></a>
 
 ## 外部组件与许可说明
 
