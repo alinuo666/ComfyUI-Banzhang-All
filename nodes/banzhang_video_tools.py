@@ -5,6 +5,7 @@
 """
 
 import os
+from copy import deepcopy
 import ctypes
 import asyncio
 import subprocess
@@ -1234,6 +1235,26 @@ def _strip_view_ds(workflow_data):
         extra.pop("ds", None)
 
 
+def _video_workflow_json(workflow, node_id, preview):
+    """写入本节点这次出片的预览，保留同一队列中其他出片节点的工作流副本。"""
+    snapshot = deepcopy(workflow)
+    _strip_view_ds(snapshot)
+    for node in snapshot.get("nodes", []):
+        if node.get("type") != "banzhangVideoCombine" or str(node.get("id")) != str(node_id):
+            continue
+        props = node.setdefault("properties", {})
+        props["painter_output_cache"] = preview
+        for key in ("detail_info_cache", "bz_et_cumulative_time", "bz_painter_fps", "bz_painter_frames"):
+            props.pop(key, None)
+        if preview.get("fps"):
+            props["bz_painter_fps"] = preview["fps"]
+        if preview.get("frame_count"):
+            props["bz_painter_frames"] = preview["frame_count"]
+        snapshot.setdefault("extra", {})["bz_video_output"] = str(node_id)
+        break
+    return json.dumps(snapshot)
+
+
 # 声明式收片：产出方自己说清「我是哪一片哪一段的什么片」，收片方不再扫全图猜拓扑。
 # 仅视频 VAE 解码（绝不含 VAEDecodeAudio：音频口共用一采解码会把二采误判为 s1，
 # 也会让接了音频的修脸/衍生合并节点误声明为同阶段第二份分段片）。
@@ -1560,8 +1581,10 @@ class banzhangVideoCombine:
                 if prompt_data is not None:
                     adopt_meta["prompt"] = _video_prompt_json(prompt_data)
                 if isinstance(extra_pnginfo_data, dict) and extra_pnginfo_data.get("workflow"):
-                    _strip_view_ds(extra_pnginfo_data["workflow"])
-                    adopt_meta["workflow"] = json.dumps(extra_pnginfo_data["workflow"])
+                    preview = {"filename": file_name, "subfolder": "", "type": "output",
+                               "src_path": file_path,
+                               "abs_path": file_path if custom_path and custom_path.strip() else ""}
+                    adopt_meta["workflow"] = _video_workflow_json(extra_pnginfo_data["workflow"], node_id, preview)
             if adopt_meta or 需要换壳:
                 if _embed_workflow_metadata(src_path, file_path, adopt_meta, src_ext):
                     embed_done = True
@@ -2342,8 +2365,11 @@ class banzhangVideoCombine:
         if ctx["prompt"] is not None:
             ctx["embed_meta"]["prompt"] = _video_prompt_json(ctx["prompt"])
         if isinstance(ctx["extra_pnginfo"], dict) and ctx["extra_pnginfo"].get("workflow"):
-            _strip_view_ds(ctx["extra_pnginfo"]["workflow"])
-            ctx["embed_meta"]["workflow"] = json.dumps(ctx["extra_pnginfo"]["workflow"])
+            preview = {"filename": ctx["file_name"], "subfolder": ctx["sub_dir"], "type": "output",
+                       "abs_path": ctx["abs_path"], "src_path": ctx["file_path"],
+                       "fps": float(ctx["out_fps"]), "frame_count": ctx["n_frames"]}
+            ctx["embed_meta"]["workflow"] = _video_workflow_json(
+                ctx["extra_pnginfo"]["workflow"], ctx["node_id"], preview)
 
     def _编码前预检(self, ctx):
         """腾显存给帧转换留余量；磁盘空间不够就提前报错（长视频最容易在这里翻车）。"""

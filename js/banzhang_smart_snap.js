@@ -20,10 +20,10 @@ app.registerExtension({
   name: "Banzhang.SmartSnap",
 
   settings: [
-    { id: SETTINGS.enabled, category: ["班长吸附", "吸附", "开关"], name: "拖动和缩放时吸附", type: "boolean", defaultValue: true },
-    { id: SETTINGS.wires, category: ["班长吸附", "吸附", "连线"], name: "吸附到连线水平位置", type: "boolean", defaultValue: true },
-    { id: SETTINGS.edges, category: ["班长吸附", "吸附", "边缘"], name: "吸附到其他节点和编组的边缘", type: "boolean", defaultValue: true },
-    { id: SETTINGS.distance, category: ["班长吸附", "吸附", "距离"], name: "吸附距离（屏幕像素）", type: "slider", attrs: { min: 2, max: 24, step: 1 }, defaultValue: 8 },
+    { id: SETTINGS.enabled, category: ["班长全家桶", "吸附", "开关"], name: "拖动和缩放时吸附", type: "boolean", defaultValue: true },
+    { id: SETTINGS.wires, category: ["班长全家桶", "吸附", "连线"], name: "吸附到连线水平位置", type: "boolean", defaultValue: true },
+    { id: SETTINGS.edges, category: ["班长全家桶", "吸附", "边缘"], name: "吸附到其他节点和编组的边缘", type: "boolean", defaultValue: true },
+    { id: SETTINGS.distance, category: ["班长全家桶", "吸附", "距离"], name: "吸附距离（屏幕像素）", type: "slider", attrs: { min: 2, max: 24, step: 1 }, defaultValue: 8 },
   ],
 
   setup() {

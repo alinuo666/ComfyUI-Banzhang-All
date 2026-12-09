@@ -4,12 +4,51 @@ function objectValue(value) {
   catch { return null; }
 }
 
+const STATE_FIELD = {
+  CSGlideDeskCS: "desk_data",
+  CSGlideCastCS: "h3_data",
+  CSGlideH3MediaRackCS: "rack_data",
+};
+
+function restoreLegacyPreview(graph, fileName) {
+  const match = /_N(\d+)_\d+\.(mp4|mov|m4v|mkv|webm)$/i.exec(fileName);
+  const node = match && graph.nodes.find(n => String(n.id) === match[1] && n.type === "banzhangVideoCombine");
+  if (!node || graph.extra?.bz_video_output) return;
+  const props = node.properties ||= {};
+  const old = props.painter_output_cache || {};
+  if (old.filename === fileName) return;
+  props.painter_output_cache = { filename: fileName, subfolder: "", type: "output" };
+  if (old.abs_path && old.filename && old.abs_path.endsWith(old.filename)) {
+    props.painter_output_cache.abs_path = old.abs_path.slice(0, -old.filename.length) + fileName;
+  }
+  if (old.src_path && old.filename && old.src_path.endsWith(old.filename)) {
+    props.painter_output_cache.src_path = old.src_path.slice(0, -old.filename.length) + fileName;
+  }
+  delete props.detail_info_cache;
+  delete props.bz_painter_frames;
+  delete props.bz_et_cumulative_time;
+}
+
 export function restoreVideoWorkflow(graph, prompt, fileName) {
-  if (!Array.isArray(graph?.nodes) || !Object.values(prompt || {}).some(n => n?.class_type === "banzhangVideoCombine")) return false;
+  if (!Array.isArray(graph?.nodes)) return false;
+  const fromCombine = Object.values(prompt || {}).some(n => n?.class_type === "banzhangVideoCombine");
+  if (!fromCombine && !(fileName && graph.extra?.bz_video_output)) return false;
+  const submitted = prompt || {};
+  const nodes = new Map(graph.nodes.map(node => [String(node.id), node]));
+  const graphLinks = new Map((Array.isArray(graph.links) ? graph.links : []).map(link =>
+    Array.isArray(link) ? [link[0], link[1]] : [link.id, link.origin_id]));
+  const readState = (node, field) => objectValue(submitted[node?.id]?.inputs?.[field] ??
+    node?.widgets_values_named?.[field] ?? node?.widgets_values?.[0]);
+  const sourceNode = (node, port) => {
+    const link = submitted[node?.id]?.inputs?.[port];
+    const slot = node?.inputs?.find(input => input.name === port);
+    return nodes.get(String(Array.isArray(link) ? link[0] : graphLinks.get(slot?.link)));
+  };
+  if (fileName) restoreLegacyPreview(graph, fileName);
   for (const node of graph.nodes) {
-    const entry = prompt[node.id];
-    if (!entry || entry.class_type !== node.type) continue;
-    const inputs = entry.inputs || {};
+    const entry = submitted[node.id];
+    if (!fileName && entry?.class_type !== node.type) continue;
+    const inputs = entry?.class_type === node.type ? entry.inputs || {} : {};
     const values = node.widgets_values;
     const named = node.widgets_values_named;
     const keys = Object.keys(named || {});
@@ -20,24 +59,40 @@ export function restoreVideoWorkflow(graph, prompt, fileName) {
       named[key] = inputs[key];
       if (ordered) values[i] = inputs[key];
     }
-    const field = {CSGlideDeskCS:"desk_data",CSGlideCastCS:"h3_data",CSGlideH3MediaRackCS:"rack_data"}[node.type];
+    const field = STATE_FIELD[node.type];
     if (field && typeof inputs[field] === "string" && Array.isArray(values)) values[0] = inputs[field];
     if (node.type !== "CSGlideCastCS") continue;
-    const state = objectValue(inputs.h3_data);
+    const state = readState(node, field);
     const project = node.properties?.gcast_project;
-    if (!state?.chain || !Array.isArray(project?.shots)) continue;
+    if (!state?.chain || !project || !Array.isArray(project.shots)) continue;
     const {shot,clip} = state.chain;
-    const idx = project.shots.findIndex(s => (shot && s.id === shot) || (clip && s.clip === clip));
-    if (idx < 0) continue;
-    project.idx = idx;
-    project.shots[idx].state = state;
-    const source = link => Array.isArray(link) ? prompt[link[0]]?.inputs : null;
-    const deskInputs = source(inputs.prompt_text);
-    const desk = objectValue(deskInputs?.desk_data);
-    const rack = objectValue(source(inputs.refs)?.rack_data || source(deskInputs?.参考素材)?.rack_data);
-    const text = desk?.segs?.[clip] ?? desk?.segs?.[shot] ?? desk?.pending_seg;
-    if (rack) project.shots[idx].rack = rack.segs?.[clip] || {slots:rack.slots,fps:rack.fps,audio_out:rack.audio_out};
-    if (fileName) node.properties.bz_video_restore = {fileName,state,text,global:desk?.global,alias:desk?.alias,rack:rack && project.shots[idx].rack};
+    if (!shot && !clip) continue;
+    let idx = project.shots.findIndex(s => (shot && s?.id === shot) || (clip && s?.clip === clip));
+    if (idx < 0 && shot && fileName) idx = project.shots.push({ id: shot }) - 1;
+    if (idx >= 0) {
+      project.idx = idx;
+      project.shots[idx].state = state;
+    }
+    const deskNode = sourceNode(node, "prompt_text");
+    const rackNode = sourceNode(deskNode, "参考素材") || sourceNode(node, "refs");
+    const desk = deskNode?.type === "CSGlideDeskCS" ? readState(deskNode, "desk_data") : null;
+    const rack = rackNode?.type === "CSGlideH3MediaRackCS" ? readState(rackNode, "rack_data") : null;
+    const rackFor = (cid, uid) => rack?.segs?.[cid] ?? rack?.segs?.[uid] ?? rack?.segs?.[`__new__${uid}`];
+    const textFor = (cid, uid) => desk?.segs?.[cid] ?? desk?.segs?.[uid] ?? desk?.segs?.[`__new__${uid}`];
+    const currentRack = rackFor(clip, shot) ?? (rack?.slots && (!rack.cur || [clip, shot, `__new__${shot}`].includes(rack.cur))
+      ? { slots: rack.slots, fps: rack.fps, audio_out: rack.audio_out } : project.shots[idx]?.rack);
+    if (idx >= 0 && currentRack) project.shots[idx].rack = currentRack;
+    if (fileName) node.properties.bz_video_restore = {
+      fileName, state, desk, rack: currentRack, position: idx,
+      name: project.shots[idx]?.name, off: project.shots[idx]?.off,
+      text: textFor(clip, shot) ?? desk?.pending_seg ?? state.prompt,
+      segments: project.shots.flatMap((s, i) => {
+        if (!s?.id || i === idx) return [];
+        const cid = s.state?.chain?.clip || s.clip;
+        return [{ shot: s.id, clip: cid, state: s.state, name: s.name, off: s.off, position: i,
+          rack: rackFor(cid, s.id) ?? s.rack, text: textFor(cid, s.id) }];
+      }),
+    };
   }
   return true;
 }

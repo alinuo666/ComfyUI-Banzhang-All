@@ -4565,43 +4565,81 @@ def _rewrite_json_paths(dirpath, pairs):
     return n
 
 
+def _select_video_take(name, cid, file_name):
+    """只用本机输出和已归档的同一份视频认版本。"""
+    if not isinstance(file_name, str) or not file_name or os.path.basename(file_name) != file_name:
+        return
+    from filecmp import cmp
+    path = os.path.join(_out_dir(), file_name)
+    if not os.path.isfile(path):
+        return
+    meta = load_clip(name, cid) or {}
+    for take, record in (meta.get("take_params") or {}).items():
+        for stage, film in (record.get("films") or {}).items():
+            if is_valid_stage(stage) and isinstance(film, str) and os.path.isfile(film) and cmp(path, film, shallow=False):
+                update_clip(name, cid, {"current_take": int(take), "film": film, "pending": None})
+                set_stage(name, stage)
+                return
+
+
 def _restore_video_segment(name, snapshot):
-    """只更新新片中本次出片的段，保留复制过来的成片、续拍档和其他段。"""
-    state = dict(snapshot["state"])
-    identity = state["chain"]
-    shot = str(identity.get("shot") or "")
-    order = load_chain(name).get("order") or []
-    cid = next((c for c in order if shot and (load_clip(name, c) or {}).get("shot") == shot), None)
-    if not cid and not shot and identity.get("clip") in order:
-        cid = identity["clip"]
-    if not cid:
-        cid = add_clip(name, shot=shot, frames=int(state.get("length") or 124))
-    state["chain"] = dict(identity, name=name, clip=cid)
-    patch = {"state": state}
-    if state.get("length"):
-        patch["frames"] = int(state["length"])
-    text = snapshot.get("text")
-    if isinstance(text, str):
-        patch["prompt_seg"] = state["prompt"] = text
-    update_clip(name, cid, patch)
+    """以视频快照覆盖副本中能识别的段，保留其余档案。"""
+    current_state = snapshot["state"]
+    identity = current_state["chain"]
+    current = dict(snapshot, shot=identity.get("shot"), clip=identity.get("clip"))
+    segments = sorted([*(snapshot.get("segments") or []), current],
+                      key=lambda row: int(row.get("position") or 0))
+    order = list(load_chain(name).get("order") or [])
+    by_shot = {(load_clip(name, cid) or {}).get("shot"): cid for cid in order}
     d = chain_dir(name)
+    restored = []
+    texts = {}
+    for row in segments:
+        shot = str(row.get("shot") or "")
+        previous_cid = row.get("clip")
+        cid = by_shot.get(shot) if shot else (previous_cid if previous_cid in order else None)
+        state = dict(row.get("state") or {})
+        if not cid:
+            cid = add_clip(name, shot=shot, frames=int(state.get("length") or 124))
+        patch = {key: row[key] for key in ("name", "off") if key in row}
+        if state:
+            state["chain"] = dict(state.get("chain") or {}, name=name, clip=cid, shot=shot)
+            patch["state"] = state
+            if state.get("length"):
+                patch["frames"] = int(state["length"])
+        text = row.get("text")
+        if isinstance(text, str):
+            patch["prompt_seg"] = texts[cid] = text
+            if state:
+                state["prompt"] = text
+        if patch:
+            update_clip(name, cid, patch)
+        if store.has_db(d) and isinstance(row.get("rack"), dict):
+            store.save_rack(d, cid, row["rack"])
+        restored.append(cid)
+        if row is current:
+            current_cid, current_chain = cid, state["chain"]
+
     if store.has_db(d):
-        if isinstance(snapshot.get("rack"), dict):
-            store.save_rack(d, cid, snapshot["rack"])
         desk = store.load_desk(d) or {}
-        desk["chain"] = state["chain"]
-        for key in ("global", "alias"):
-            if key in snapshot:
-                desk[key] = snapshot[key]
-        if isinstance(text, str):
-            desk.setdefault("segs", {})[cid] = text
+        embedded = snapshot.get("desk") or snapshot
+        for key in ("global", "alias", "presets", "rewrite_system", "rewrite_model"):
+            if key in embedded:
+                desk[key] = embedded[key]
+        desk["chain"] = current_chain
+        desk.setdefault("segs", {}).update(texts)
         store.save_desk(d, desk)
-        if isinstance(text, str):
-            result = store.put_segment_text(d, cid, text, allow_empty=True, desk=desk)
-            if not result.get("ok"):
-                raise RuntimeError(result.get("error") or "还原段词失败")
-        store.sync_segment_binding(d, cid)
-    set_current(name, cid)
+        for cid in restored:
+            if cid in texts:
+                result = store.put_segment_text(d, cid, texts[cid], allow_empty=True, desk=desk)
+                if not result.get("ok"):
+                    raise RuntimeError(result.get("error") or "还原段词失败")
+            store.sync_segment_binding(d, cid)
+    chain = load_chain(name)
+    chain["order"] = list(dict.fromkeys(restored + (chain.get("order") or [])))
+    save_chain(name, chain)
+    _select_video_take(name, current_cid, snapshot.get("fileName"))
+    set_current(name, current_cid)
 
 
 @chainlocked

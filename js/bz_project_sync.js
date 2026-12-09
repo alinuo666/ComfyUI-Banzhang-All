@@ -622,6 +622,10 @@ export async function adoptCopiedProject(castNode, name) {
   /* 短预算：这一页的节点是同一次 configure 建出来的，2 秒还等不到就是不在这
      张工作流里 —— 那就跳过对应节点的灌库，不能让拖入动作卡 30 秒。 */
   const rebuilt = await applyProjectBundle(castNode, name, data, { waitMs: 2000 });
+  /* 整包已经灌过一次。随后 onConfigure 的 boot 不应重复回填，覆盖刚恢复的面板。 */
+  hydrateDone.set(castNode, name + "|" + (rebuilt.gen || 0) + "|"
+    + rebuilt.shots.length + "|" + (data.current || ""));
+  projectStore.beginEdit(castNode);
   try {
     ui.lanesFlash("已把原片整份档案复制到「" + name + "」· "
       + rebuilt.shots.length + " 段（参数 / 文案台 / 媒体架 / 成片都在），"

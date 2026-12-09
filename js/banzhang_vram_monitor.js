@@ -287,6 +287,7 @@ app.registerExtension({
             app.ui.settings.addSetting({
                 id: "BanZhang.VRAMMonitor.WarnThreshold",
                 name: "显存监控：变红告警阈值 (%)",
+                category: ["班长全家桶", "显存监控", "告警阈值"],
                 type: "number",
                 defaultValue: DEFAULT_WARN,
                 onChange: (v) => {
@@ -305,6 +306,7 @@ app.registerExtension({
             app.ui.settings.addSetting({
                 id: "BanZhang.VRAMMonitor.Enabled",
                 name: "显存监控：显示顶栏状态条",
+                category: ["班长全家桶", "显存监控", "状态条开关"],
                 type: "boolean",
                 defaultValue: true,
                 onChange: (v) => {
