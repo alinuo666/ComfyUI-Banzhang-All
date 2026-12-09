@@ -77,6 +77,13 @@ A ready-to-use three-pass workflow is included in [`workflows/`](workflows/) —
 
 ## Changelog
 
+### 2026-12-09
+
+- New: **Christmas desktop snow** (Apache-2.0, by Xiaotang / Renly1994) — optional festive overlay, with its own LICENSE / NOTICE.
+- Improved: **Director Studio** video take matching — picks the right take by comparing the local output against archived films, avoiding wrong-version edits.
+- Updated: video snapshot, smart snap, VRAM monitor and project sync front-end.
+- Removed: an obsolete `_h3mc/example_workflows` sample JSON.
+
 ### 2026-12-08
 
 - New: a ready-made three-pass workflow in `workflows/` (`minimax h3-三采-1202.json`). All future workflow files will live in this folder.
@@ -248,6 +255,13 @@ Please open a GitHub Issue and include your ComfyUI version plus the last lines 
 成品三采工作流已放进 [`workflows/`](workflows/) 目录，下载 JSON 直接拖进 ComfyUI 即可使用。
 
 ## 更新日志
+
+### 2026-12-09
+
+- 新增：**圣诞桌面飘雪**（Apache-2.0，作者小唐 / Renly1994）——可选节日装饰，自带 LICENSE / NOTICE。
+- 优化：**导演台**视频版本匹配——用本机输出与归档成片逐字节比对认版本，避免改错版本。
+- 更新：视频快照、智能吸附、显存监视器、工程同步前端。
+- 移除：过期的 `_h3mc/example_workflows` 示例 JSON。
 
 ### 2026-12-08
 
