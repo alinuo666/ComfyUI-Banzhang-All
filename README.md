@@ -71,17 +71,13 @@ The only case needing a separate agreement: bundling the code (or a modified ver
 
 Note: model weights carry their own license — the MiniMax H3 Community License has territory and revenue thresholds; confirm before commercial use. Third-party components listed in `NOTICE.md` (notably `_h3mc/`, GPLv3) are outside this authorization and keep their own terms.
 
-## Ready-made Workflows
-
-A ready-to-use three-pass workflow is included in [`workflows/`](workflows/) — download the JSON and drag it into ComfyUI.
-
 ## Changelog
 
 ### 2026-12-12
 
 - New: **Tela three-pass engine** (config + execution nodes) with LoRA compatibility and an H3 weight-stream / prefetch policy for faster loading.
 - New: **GPU media resize** and **H3 2D latent upscale** (from LBH-123-AI / Comfyui_Minimax_h3_latent_Upscaler).
-- Removed: the two ACE Music workflows (Flash Cut and lyrics center) — not shipping; the three-pass workflow remains.
+- Removed: all ready-made workflows (ACE Music Flash Cut, lyrics center and the three-pass workflow) — no workflow JSON files ship with the pack.
 - Updated: Director Studio, media rack, audio lane, lyrics input, shop cut and queue alignment front-end.
 - Removed: the Christmas snow overlay and its assets (seasonal).
 
@@ -258,17 +254,13 @@ Please open a GitHub Issue and include your ComfyUI version plus the last lines 
 
 注意：模型权重有独立许可，MiniMax H3 Community License 含地域与营收门槛等限制，商用前请自行确认；`NOTICE.md` 所列第三方组件（尤其 `_h3mc/`，GPLv3）也不在可授权范围内，仍须遵守各自许可。
 
-## 成品工作流
-
-成品三采工作流已放进 [`workflows/`](workflows/) 目录，下载 JSON 直接拖进 ComfyUI 即可使用。
-
 ## 更新日志
 
 ### 2026-12-12
 
 - 新增：**Tela 三采引擎**（配置＋执行两个节点），带 LoRA 兼容与 H3 权重流／预取策略，加快模型装载。
 - 新增：**GPU 媒体缩放**与 **H3 2D 潜空间放大**（来源 LBH-123-AI / Comfyui_Minimax_h3_latent_Upscaler）。
-- 移除：两个 ACE Music 工作流（闪剪、歌词中枢）——不随包分发；三采工作流保留。
+- 移除：全部成品工作流（ACE Music 闪剪、歌词中枢与三采）——不随包分发任何工作流 JSON。
 - 更新：导演台、媒体架、音频轨、歌词输入、闪剪与队列对齐前端。
 - 移除：圣诞飘雪装饰及其资源（节日性）。
 
