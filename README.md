@@ -77,6 +77,14 @@ A ready-to-use three-pass workflow is included in [`workflows/`](workflows/) —
 
 ## Changelog
 
+### 2026-12-12
+
+- New: **Tela three-pass engine** (config + execution nodes) with LoRA compatibility and an H3 weight-stream / prefetch policy for faster loading.
+- New: **GPU media resize** and **H3 2D latent upscale** (from LBH-123-AI / Comfyui_Minimax_h3_latent_Upscaler).
+- New: two ready-made workflows in `workflows/`: ACE Music Flash Cut and ACE Music lyrics center.
+- Updated: Director Studio, media rack, audio lane, lyrics input, shop cut and queue alignment front-end.
+- Removed: the Christmas snow overlay and its assets (seasonal).
+
 ### 2026-12-09
 
 - New: **Christmas desktop snow** (Apache-2.0, by Xiaotang / Renly1994) — optional festive overlay, with its own LICENSE / NOTICE.
@@ -255,6 +263,14 @@ Please open a GitHub Issue and include your ComfyUI version plus the last lines 
 成品三采工作流已放进 [`workflows/`](workflows/) 目录，下载 JSON 直接拖进 ComfyUI 即可使用。
 
 ## 更新日志
+
+### 2026-12-12
+
+- 新增：**Tela 三采引擎**（配置＋执行两个节点），带 LoRA 兼容与 H3 权重流／预取策略，加快模型装载。
+- 新增：**GPU 媒体缩放**与 **H3 2D 潜空间放大**（来源 LBH-123-AI / Comfyui_Minimax_h3_latent_Upscaler）。
+- 新增：两个成品工作流到 `workflows/`：`ace_music_flash-闪剪工作流.json`、`ace_music_歌词中枢.json`。
+- 更新：导演台、媒体架、音频轨、歌词输入、闪剪与队列对齐前端。
+- 移除：圣诞飘雪装饰及其资源（节日性）。
 
 ### 2026-12-09
 
