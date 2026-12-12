@@ -278,13 +278,16 @@ class H3帧流:
 
     def _comfy_cache_tensors(self):
         """让 ComfyUI 统计帧流实际持有的潜空间或兼容帧包。"""
-        return [self._video] if self._u8 is None else [torch.from_numpy(arr) for arr in self._u8]
+        tensors = [self._video] if self._video is not None else []
+        tensors.extend(torch.from_numpy(arr) for arr in self._u8 or ())
+        return tensors
 
-    def 解(self):
+    def 解(self, 保留潜空间=False):
         """非直连视频合并时保持旧行为，先解完再交给其他消费者。"""
         if self._u8 is None:
             self._u8 = list(self._decode_batches(32))
-            self._video = self._vae = None
+            if not 保留潜空间:
+                self._video = self._vae = None
         return self
 
     def 批次(self, batch):
@@ -296,7 +299,13 @@ class H3帧流:
             for s in range(0, len(arr), batch):
                 yield arr[s:s + batch]
 
-    def _decode_batches(self, batch):
+    def 批次rgb48(self, batch):
+        """从解码像素直接生成高精度帧，绕开兼容帧包的 uint8 缓存。"""
+        if self._video is None:
+            raise RuntimeError("帧包只剩 8 位图像。请将 H3 VAE 快速解码直接连到视频合并，或关闭帧流模式输出浮点图像。")
+        yield from self._decode_batches(batch, torch.uint16, 65535)
+
+    def _decode_batches(self, batch, dtype=torch.uint8, max_value=255):
         frames = 0
         for piece in self._iter():
             piece = self._to_image(piece)
@@ -304,19 +313,21 @@ class H3帧流:
             for s in range(0, len(piece), batch):
                 model_management.throw_exception_if_processing_interrupted()
                 # 不改原块：下一窗口还要用它检查接缝。
-                arr = piece[s:s + batch].mul(255).round_().clamp_(0, 255).to(torch.uint8)
+                arr = piece[s:s + batch].mul(max_value).round_().clamp_(0, max_value).to(dtype)
                 yield np.ascontiguousarray(arr.cpu().numpy())
         if frames != self.帧数:
             raise RuntimeError(f"解码产出 {frames} 帧，应为 {self.帧数} 帧。")
 
-    def pull_all(self):
+    def pull_all(self, 高精度=False):
         """动图和图像透传仍返回完整的 float32 图像。"""
         out = torch.empty((self.帧数, self.高, self.宽, self._channels), dtype=torch.float32, device="cpu")
         pos = 0
-        for arr in self.批次(8):
+        batches = self.批次rgb48(8) if 高精度 else self.批次(8)
+        max_value = 65535.0 if 高精度 else 255.0
+        for arr in batches:
             dest = out[pos:pos + len(arr)]
             dest.copy_(torch.from_numpy(arr))
-            dest.div_(255.0)
+            dest.div_(max_value)
             pos += len(arr)
         if pos != self.帧数:
             raise RuntimeError(f"解码产出 {pos} 帧，应为 {self.帧数} 帧。")
@@ -377,8 +388,8 @@ class BanZhangH3VAEDecodeFast:
                     {
                         "default": "关",
                         "tooltip": (
-                            "打开后按时间分块输出 uint8 帧。仅直连一个班长视频合并的「🖼️ 图像」时，"
-                            "边解码边编码；其他接法保留可重复读取的兼容帧包。"
+                            "打开后按时间分块。仅直连一个班长视频合并的「🖼️ 图像」时，"
+                            "边解码边编码，帧精度随出片档位选择；其他接法保留可重复读取的兼容帧包。"
                         ),
                     },
                 ),
@@ -397,7 +408,7 @@ class BanZhangH3VAEDecodeFast:
         "H3 音视频联合潜空间直连解码: VAE 由输入端口传入(接官方 VAE 加载器), "
         "自动剥离音频流只解视频。空间分块与时间分块尺寸均固定为实测最优值、不开放调节"
         "(空间 256/64 是唯一能压住 16 像素 patch 栅格的档位; 时间 85 帧/块 + 39 帧上下文)。"
-        "「帧流模式」打开后按时间分块解码，并把 uint8 帧分批交给视频合并。"
+        "「帧流模式」打开后按时间分块解码，并按视频合并所选档位提供相应精度的帧。"
         "解码前自动按需腾显存, 避免小显存卡上模型与 VAE 共驻导致的解码变慢。"
         "解码前还会自动把本阶段音视频联合潜空间归档到工程文件集（一采/二采各一份），"
         "无需任何设置，画布上不必再接「💾 续拍存档」节点。"
@@ -460,15 +471,18 @@ class BanZhangH3VAEDecodeFast:
         if 帧流模式:
             stream = H3帧流(vae, dtype, video, out_dev, True)
             prompt, node_id = kwargs.get("prompt"), kwargs.get("unique_id")
-            consumers = [(node.get("class_type"), name)
+            consumers = [(node, name)
                          for node in (prompt or {}).values()
                          for name, val in (node.get("inputs") or {}).items()
                          if isinstance(val, (list, tuple)) and len(val) == 2
                          and str(val[0]) == str(node_id) and val[1] == 0]
-            if consumers == [("banzhangVideoCombine", "🖼️ 图像")]:
+            合并节点 = [node for node, name in consumers
+                      if node.get("class_type") == "banzhangVideoCombine" and name == "🖼️ 图像"]
+            if len(consumers) == len(合并节点) == 1:
                 print("[H3 VAE 快速解码] 直连视频合并：按需解码帧流已就绪")
                 return (stream,)
-            return (stream.解(),)
+            # 其他节点仍可读兼容帧包，视频合并可按所选档位从原潜空间重新解码。
+            return (stream.解(保留潜空间=bool(合并节点)),)
 
         if 时间分块:
             images = _decode_temporal_tiled(

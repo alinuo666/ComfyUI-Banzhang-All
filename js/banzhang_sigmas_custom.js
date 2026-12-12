@@ -105,9 +105,13 @@ function readCurve(node) {
     return DEFAULT_CURVE.slice();
 }
 
+function roundCurvePoint(value) {
+    return Math.round(value * 1000) / 1000;
+}
+
 function writeCurve(node, pts) {
     const w = findWidget(node, DATA_WIDGET);
-    if (w) w.value = JSON.stringify(pts.map((v) => Math.round(v * 1000) / 1000));
+    if (w) w.value = JSON.stringify(pts.map(roundCurvePoint));
     try { app.graph.setDirtyCanvas(true, true); } catch (e) { /* 图未就绪 */ }
 }
 
@@ -194,9 +198,27 @@ function buildPanel(node, wrap) {
     const applyBtn = mk("button", "flex:0 0 auto;background:" + C.accent + ";color:#fff;border:1px solid " +
         C.dotEdge + ";border-radius:6px;padding:5px 12px;font-size:12px;cursor:pointer;", "应用曲线");
     applyBtn.onclick = applyCustom;
+    const copyLabel = "复制全部数值";
+    const copyBtn = mk("button", "flex:0 0 auto;min-width:8em;background:transparent;color:" + C.text +
+        ";border:1px solid " + C.border + ";border-radius:6px;padding:5px 8px;font-size:12px;cursor:pointer;", copyLabel);
+    copyBtn.type = "button";
+    copyBtn.title = "按顺序复制编辑器里的全部曲线点（含首尾）";
+    let copyFeedbackTimer;
+    copyBtn.onclick = async () => {
+        const values = pts.map(roundCurvePoint).join(", ");
+        try {
+            await navigator.clipboard.writeText(values);
+            if (!copyBtn.isConnected) return;
+            copyBtn.textContent = "已复制";
+            clearTimeout(copyFeedbackTimer);
+            copyFeedbackTimer = setTimeout(() => { copyBtn.textContent = copyLabel; }, 1500);
+        } catch {
+            if (copyBtn.isConnected) window.prompt("剪贴板不可用，请按 Ctrl+C 复制全部数值", values);
+        }
+    };
     customRow.append(
         mk("span", "flex:0 0 auto;font-size:12px;color:" + C.muted + ";", "自定义"),
-        customInput, applyBtn);
+        customInput, applyBtn, copyBtn);
 
     /* 主体：左画布（flex:1 自适应吃掉富余宽度，高度按 viewBox 比例随宽度走，绝不溢出/留白）
        + 右侧常驻数值列（固定窄宽、贴合内容；步数很多时在列内纵向滚动）。 */
@@ -361,6 +383,7 @@ function buildPanel(node, wrap) {
     return {
         refresh() { pts = readCurve(node); rebuild(); },
         cleanup() {
+            clearTimeout(copyFeedbackTimer);
             listRO.disconnect();
             window.removeEventListener("mousemove", onWinMove);
             window.removeEventListener("mouseup", onWinUp);

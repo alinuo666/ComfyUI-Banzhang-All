@@ -338,6 +338,7 @@ function pinCastPortLabels(node) {
     else if (key === "lastframe" || key === "末帧") slot.label = "尾帧";
     else if (key === "firstframe" || key === "首帧") slot.label = "首帧";
     else if (key === "refs") slot.label = "参考素材";
+    else if (key === "tela_engine" || key === "telaengine") slot.label = "可选引擎";
     else if (key === "prompttext" || key === "prompt_text" || key === "外接提示词") slot.label = "外接提示词";
     /* AI 制片中枢 P1：外接导演台配置口。接线即用外部 JSON 整体覆盖面板
        配置（画布/片长/续接/合订词），断线恢复面板；平时悬空即可。 */

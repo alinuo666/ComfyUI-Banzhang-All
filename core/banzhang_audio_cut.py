@@ -386,6 +386,82 @@ def segment_track(src, lay, cf, ct, fps, out_dir, prefix, total_sec):
     return out, _peaks_of(raw)
 
 
+def compose_export_track(tracks, windows, timeline_fps, output_fps, directory):
+    """按每段在成片时钟中的音频窗口铺轨，窗口可跨过实际的画面交接点。"""
+    from pathlib import Path
+    import numpy as np
+    from folder_paths import get_input_directory
+
+    sample_rate = 48000
+    frames = sum(end - start for _, start, end in windows)
+    samples = round(frames * sample_rate / output_fps)
+    root = Path(get_input_directory()).resolve()
+    mixed = None
+    for track in tracks:
+        blocks = track["blocks"]
+        spans = []
+        cursor = 0
+        for cid, start, end in windows:
+            lay = blocks.get(cid)
+            if lay is not None:
+                shift = float(lay["sf"]) - float(lay.get("f", start)) if "sf" in lay else 0
+                for a, b, muted in _segments_of(lay, start, end):
+                    if muted:
+                        continue
+                    source = round((a + shift) * sample_rate / timeline_fps)
+                    dest = round((cursor + a - start) * sample_rate / output_fps)
+                    stop = round((cursor + b - start) * sample_rate / output_fps)
+                    spans.append((source, dest, stop - dest))
+            cursor += end - start
+        if not spans:
+            continue
+        src = (root / track["file"]).resolve()
+        if not src.is_relative_to(root) or not src.is_file():
+            raise RuntimeError("找不到音频轴素材：%s" % track["file"])
+        pcm = os.path.join(directory, "source.wav")
+        _decode_pcm(str(src), sample_rate, 2, pcm)
+        with wave.open(pcm, "rb") as stream:
+            for source, dest, count in spans:
+                # 源入点落在文件之前时，块头保留对应长度的静音。
+                pad = max(0, -source)
+                source += pad
+                dest += pad
+                count = min(count - pad, stream.getnframes() - source, samples - dest)
+                if count <= 0:
+                    continue
+                stream.setpos(source)
+                part = np.frombuffer(stream.readframes(count), dtype="<i2").reshape(-1, 2)
+                if mixed is None:
+                    mixed = np.zeros((samples, 2), dtype=np.float32)
+                mixed[dest:dest + len(part)] += part
+    if mixed is None:
+        return None
+    peak = max(float(mixed.max()), -float(mixed.min()), 32768.0)
+    mixed *= 32767.0 / peak
+    path = os.path.join(directory, "timeline.wav")
+    with wave.open(path, "wb") as stream:
+        stream.setparams((2, 2, sample_rate, 0, "NONE", "not compressed"))
+        stream.writeframes(mixed.astype("<i2").tobytes())
+    return path
+
+
+def mux_export_track(video, timeline, out, seconds, keep_original):
+    """只编码最终声音，直接复制已经拼好的视频流。"""
+    duration = "%.9f" % seconds
+    args = [_bin("ffmpeg"), "-v", "error", "-y", "-i", video]
+    if timeline:
+        args += ["-i", timeline]
+    args += ["-map", "0:v:0", "-c:v", "copy"]
+    if timeline:
+        audio = "[1:a]"
+        if keep_original:
+            audio = ("[1:a][0:a]amix=inputs=2:duration=longest:normalize=0,"
+                     "alimiter=limit=0.98:level=0:latency=1,")
+        args += ["-filter_complex", audio + "apad,atrim=duration=%s[out]" % duration,
+                 "-map", "[out]", "-c:a", "aac", "-b:a", "256k"]
+    _run(args + ["-movflags", "+faststart", out], "封装音频轴和成片")
+
+
 def _track_active_end_secs(lay, cf, ct, fps, total_sec):
     """计算单条音轨在本段 [cf, ct) 内真正有音频的最晚局部时刻（秒，0..want_secs）。
 

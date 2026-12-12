@@ -51,6 +51,7 @@ const FIELD_MARKERS = [
 ];
 // 中文放开后必须限长：否则整句正文（无标点）也会被当成字段名
 const FIELD_VALID = /^(?:[A-Z0-9_]{1,24}|[\u4e00-\u9fa5][\u4e00-\u9fa5A-Za-z0-9_]{0,11})$/;
+const FIELD_TYPE_SUFFIX = /[：:]\s*(STRING|INT|FLOAT|BOOLEAN)\s*$/i;
 
 function normalizeName(raw) {
     let n = String(raw)
@@ -64,11 +65,14 @@ function normalizeName(raw) {
 
 /** 容错解析字段清单：提取/归一化字段名，非法行计入 dropped */
 function parseFieldSpec(spec) {
-    const names = [];
+    const fields = new Map();
     let dropped = 0;
     for (const rawLine of String(spec || "").split("\n")) {
-        const line = rawLine.trim();
+        let line = rawLine.trim();
         if (!line) continue;
+        const suffix = line.match(FIELD_TYPE_SUFFIX);
+        const type = suffix ? suffix[1].toUpperCase() : "STRING";
+        if (suffix) line = line.slice(0, suffix.index).trim();
         let token = line;
         for (const m of FIELD_MARKERS) {
             const hit = line.match(m);
@@ -79,18 +83,18 @@ function parseFieldSpec(spec) {
         }
         const name = normalizeName(token);
         if (FIELD_VALID.test(name)) {
-            if (!names.includes(name)) names.push(name);
+            if (!fields.has(name)) fields.set(name, { name, type });
         } else {
             dropped++;
         }
     }
-    return { names: names.slice(0, MAX_PORTS), dropped };
+    return { fields: [...fields.values()].slice(0, MAX_PORTS), dropped };
 }
 
 async function detectFields(node) {
     // 用户字段清单优先（纯本地、确定性）
     const spec = parseFieldSpec(value(node, W.fieldSpec));
-    if (spec.names.length) return { fields: spec.names, dropped: spec.dropped };
+    if (spec.fields.length) return spec;
 
     // 自动模式：调用后端解析路由，避免在 JS 里重复正则逻辑
     let fields = [];
@@ -106,7 +110,7 @@ async function detectFields(node) {
         });
         if (res.ok) {
             const data = await res.json();
-            fields = (data.fields || []).slice(0, MAX_PORTS);
+            fields = (data.fields || []).slice(0, MAX_PORTS).map((name) => ({ name, type: "STRING" }));
         }
     } catch (e) {
         fields = [];
@@ -115,8 +119,8 @@ async function detectFields(node) {
 }
 
 /** 在工具端口之前插入一个输出槽（addOutput 总是追加到末尾，先弹出再归位） */
-function insertBeforeUtils(node, index, name) {
-    node.addOutput(name, "STRING");
+function insertBeforeUtils(node, index, { name, type }) {
+    node.addOutput(name, type);
     const slot = node.outputs.pop();
     node.outputs.splice(index, 0, slot);
     // 之后的槽整体后移一位，其连线 origin_slot 同步 +1
@@ -139,9 +143,10 @@ function syncPorts(node, fields) {
     for (let i = 0; i < dyn; i++) {
         if (i < fields.length) {
             const slot = node.outputs[i];
-            slot.name = fields[i];
-            slot.label = fields[i];
-            slot.type = "STRING";
+            const { name, type } = fields[i];
+            slot.name = name;
+            slot.label = name;
+            slot.type = type;
         }
     }
 
@@ -170,7 +175,7 @@ async function refresh(node, silent = false) {
     syncPorts(node, fields);
     if (dropped > 0) {
         app.extensionManager?.toast?.(
-            `字段清单有 ${dropped} 行不是合法字段名，已忽略（每行只填字段名，勿粘正文）`,
+            `字段清单有 ${dropped} 行的字段名或类型无效，已忽略`,
             { variant: "warning" }
         );
     } else if (!silent && !fields.length) {
@@ -187,6 +192,46 @@ function hookCallback(node, name, cb) {
         cb();
         return ret;
     };
+}
+
+/** 后端静态端口是 MAX_PORTS 个字段槽＋UTIL_COUNT 个工具口，前端只留 dyn 个字段＋工具口。
+ * 字段口两边序号一致；工具口（JSON/记录数/预览）提交队列时必须平移回后端位置
+ * （+MAX_PORTS-dyn），否则取到的是空字段槽——症状：预览/JSON 口永远输出空串。 */
+function remapUtilSlots(graph, prompt) {
+    if (!graph || !prompt) return;
+    const dynById = new Map();
+    for (const n of graph._nodes || []) {
+        if (n.type === NODE_ID || n.comfyClass === NODE_ID) {
+            dynById.set(String(n.id), Math.max(0, (n.outputs?.length || 0) - UTIL_COUNT));
+        }
+    }
+    if (!dynById.size) return;
+    for (const entry of Object.values(prompt)) {
+        const inputs = entry?.inputs;
+        if (!inputs) continue;
+        for (const v of Object.values(inputs)) {
+            // prompt 里连线是 [字符串节点id, 口号]；widget 字面量数组是数字，不误伤
+            if (Array.isArray(v) && v.length === 2 && typeof v[0] === "string"
+                && typeof v[1] === "number" && dynById.has(v[0]) && v[1] >= dynById.get(v[0])) {
+                v[1] = v[1] - dynById.get(v[0]) + MAX_PORTS;
+            }
+        }
+    }
+}
+
+const _origGraphToPrompt = app.graphToPrompt;
+if (typeof _origGraphToPrompt === "function" && !_origGraphToPrompt._bzParserRemap) {
+    const wrapped = async function (...args) {
+        const res = await _origGraphToPrompt.apply(this, args);
+        try {
+            remapUtilSlots(args[0] ?? this.graph ?? app.graph, res?.output ?? res?.prompt ?? res);
+        } catch (e) {
+            console.warn("[wrapper-parser] 工具口序号平移失败", e);
+        }
+        return res;
+    };
+    wrapped._bzParserRemap = true;
+    app.graphToPrompt = wrapped;
 }
 
 /** 旧 litegraph：多行弹窗打开后给 textarea 钉灰色示例 */
@@ -237,11 +282,11 @@ app.registerExtension({
         nodeType.prototype.onConfigure = function (info) {
             const ret = onConfigure?.apply(this, arguments);
             // 加载存档：优先用户字段清单，否则按存档中保存的动态端口名对齐
-            const specified = parseFieldSpec(value(this, W.fieldSpec)).names;
+            const specified = parseFieldSpec(value(this, W.fieldSpec)).fields;
             const saved = ((info?.outputs || [])
                 .slice(0, Math.max(0, (info.outputs?.length || 0) - UTIL_COUNT))
-                .map((s) => s.name)
-                .filter(Boolean));
+                .filter((s) => s.name)
+                .map((s) => ({ name: s.name, type: "STRING" })));
             syncPorts(this, specified.length ? specified : saved);
             return ret;
         };

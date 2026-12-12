@@ -35,17 +35,51 @@ const DEFAULT_STATE = {
   style: "",
   lyrics: "",
   manual_abc: "",
+  // —— ACE Music Flash 专用（接 YuE2 模型时不生效）——
+  duration: 60,
+  loop_depth: 2,
+  music_temperature: 1.0,
+  music_top_k: 100,
+  music_top_p: 0.95,
+  music_repetition_penalty: 1.2,
+  music_penalty_window: 50,
+  plan_temperature: 1.0,
+  plan_top_k: 30,
+  plan_top_p: 0.9,
+  plan_repetition_penalty: 1.0,
+  plan_penalty_window: 0,
+  // —— 纯 UI 状态（后端不读）：高级参数区展开与否，默认收起给新手看 ——
+  adv_open: false,
 };
 
-// 常显、紧凑的高级参数：[key, 短标签, 是否带随机按钮]
-const ADV_ROWS = [
-  ["seed", "种子", true],
-  ["max_abc_tokens", "ABC上限", false],
-  ["abc_temperature", "温度", false],
-  ["abc_top_p", "top_p", false],
-  ["abc_top_k", "top_k", false],
-  ["repetition_penalty", "重复惩罚", false],
-  ["penalty_window", "惩罚窗口", false],
+// 高级参数分组：[key, _plain 标签, 带随机按钮, 白话解释]。
+// 默认整区收起（新手视图），展开后按组紧凑两列；标签不用 top_p/top_k 这类术语。
+const ADV_GROUPS = [
+  { title: "写谱采样（两种模型通用）", rows: [
+    ["seed", "种子", true, "写谱的随机种子：同种子＋同输入＝同乐谱；点🎲换一首"],
+    ["max_abc_tokens", "乐谱长度上限", false, "生成乐谱的最大长度；长歌被截断时调大"],
+    ["abc_temperature", "温度", false, "越高越天马行空，越低越保守稳妥"],
+    ["abc_top_p", "采样阈值", false, "top_p：每一步考虑多大范围的候选音符，越小越集中"],
+    ["abc_top_k", "候选集长度", false, "top_k：每一步保留多少个候选音符"],
+    ["repetition_penalty", "重复惩罚", false, "越高越不容易重复同一段旋律"],
+    ["penalty_window", "惩罚窗口", false, "重复惩罚回看最近多少个音符"],
+  ]},
+  { title: "ACE · 生成控制（接 ACE 模型时生效）", rows: [
+    ["duration", "时长上限(秒)", false, "歌曲长度上限（最长600）；实际时长以「秒数」输出为准；接了外部连线时外部优先"],
+    ["loop_depth", "循环深度", false, "模型内部循环打磨计划的次数，越高越稳但越慢"],
+  ]},
+  { title: "ACE · 采样微调（接 ACE 模型时生效）", rows: [
+    ["music_temperature", "音乐温度", false, "音乐段采样：越高越随机"],
+    ["music_top_k", "音乐候选集", false, "音乐段 top_k：每步保留候选数"],
+    ["music_top_p", "音乐阈值", false, "音乐段 top_p：候选范围"],
+    ["music_repetition_penalty", "音乐重复惩罚", false, "越高越不重复"],
+    ["music_penalty_window", "音乐惩罚窗口", false, "回看范围"],
+    ["plan_temperature", "计划温度", false, "计划段采样：越高越随机"],
+    ["plan_top_k", "计划候选集", false, "计划段 top_k"],
+    ["plan_top_p", "计划阈值", false, "计划段 top_p"],
+    ["plan_repetition_penalty", "计划重复惩罚", false, "越高越不重复"],
+    ["plan_penalty_window", "计划惩罚窗口", false, "回看范围"],
+  ]},
 ];
 
 const gw = (node, name) => node.widgets?.find((x) => x.name === name);
@@ -189,18 +223,20 @@ function makeCard(title, ta) {
   return card;
 }
 
-// 紧凑参数行：label 左、窄输入框右（两列网格内统一结构，常显不折叠）
-function makeCompactRow(node, key, labelText, withDice) {
+// 紧凑参数行：label 左、窄输入框右（两列网格内统一结构；白话解释挂 title 悬停可见）
+function makeCompactRow(node, key, labelText, withDice, tip) {
   const row = document.createElement("div");
   row.style.cssText = "display:flex;align-items:center;gap:6px;min-width:0;";
   const lab = document.createElement("span");
   lab.textContent = labelText;
+  lab.title = tip || "";
   lab.style.cssText =
     "flex:1;min-width:0;font-size:10.5px;color:#a8a8b0;white-space:nowrap;" +
     "overflow:hidden;text-overflow:ellipsis;";
   const inp = document.createElement("input");
   inp.type = "number";
   inp.value = node._bzYue2State[key];
+  inp.title = tip || "";
   inp.style.cssText =
     "width:54px;flex:none;box-sizing:border-box;background:rgba(0,0,0,.32);" +
     "border:1px solid rgba(255,255,255,.1);border-radius:6px;color:#eee;" +
@@ -315,24 +351,53 @@ function buildUI(node) {
   abcCard.append(cardHead, ta);
   ui.ta = ta; ui.badge = badge;
 
-  // —— 高级参数：常显、紧凑两列网格（不折叠，不溢出）——
+  // —— 高级参数：默认收起（新手视图），一条开关行；展开后分组紧凑两列 ——
   const adv = document.createElement("div");
   adv.style.cssText = "margin-top:9px;";
-  const advTitle = document.createElement("div");
-  advTitle.textContent = "高级参数";
-  advTitle.style.cssText =
-    "display:flex;align-items:center;padding:0 2px 6px;" +
-    "font-size:11px;font-weight:600;color:#8e8e93;user-select:none;";
-  const advGrid = document.createElement("div");
-  advGrid.style.cssText =
-    "display:grid;grid-template-columns:1fr 1fr;gap:7px 12px;padding:0 2px 2px;";
+  const advToggle = document.createElement("button");
+  advToggle.type = "button";
+  advToggle.style.cssText =
+    "display:flex;align-items:center;gap:7px;width:100%;box-sizing:border-box;" +
+    "padding:7px 10px;background:rgba(255,255,255,.045);border:1px solid " +
+    "rgba(255,255,255,.08);border-radius:9px;color:#c8c8d0;font-size:11px;" +
+    "font-weight:600;cursor:default;font-family:inherit;text-align:left;";
+  const advArrow = document.createElement("span");
+  advArrow.style.cssText = "flex:none;color:#8e8e93;font-size:10px;";
+  const advLabel = document.createElement("span");
+  advLabel.textContent = "高级参数";
+  const advHint = document.createElement("span");
+  advHint.textContent = "采样／种子等，新手保持默认即可";
+  advHint.style.cssText =
+    "flex:1;min-width:0;text-align:right;font-weight:400;font-size:10px;color:#77777f;" +
+    "white-space:nowrap;overflow:hidden;text-overflow:ellipsis;";
+  advToggle.append(advArrow, advLabel, advHint);
+  const advBody = document.createElement("div");
+  advBody.style.cssText = "display:none;padding-top:8px;";
   ui.advNums = {};
-  ADV_ROWS.forEach(([key, label, withDice]) => {
-    const { row, inp } = makeCompactRow(node, key, label, withDice);
-    ui.advNums[key] = inp;
-    advGrid.appendChild(row);
+  ADV_GROUPS.forEach((g) => {
+    const t = document.createElement("div");
+    t.textContent = g.title;
+    t.style.cssText =
+      "display:flex;align-items:center;padding:6px 2px 5px;" +
+      "font-size:10.5px;font-weight:600;color:#8e8e93;user-select:none;";
+    const grid = document.createElement("div");
+    grid.style.cssText =
+      "display:grid;grid-template-columns:1fr 1fr;gap:7px 12px;padding:0 2px 2px;";
+    g.rows.forEach(([key, label, withDice, tip]) => {
+      const { row, inp } = makeCompactRow(node, key, label, withDice, tip);
+      ui.advNums[key] = inp;
+      grid.appendChild(row);
+    });
+    advBody.append(t, grid);
   });
-  adv.append(advTitle, advGrid);
+  advToggle.addEventListener("click", (e) => {
+    e.stopPropagation();
+    update(node, "adv_open", !node._bzYue2State.adv_open);
+    applyAdvOpen(node);
+    scheduleFit(node);
+  });
+  adv.append(advToggle, advBody);
+  ui.advArrow = advArrow; ui.advBody = advBody;
 
   root.append(mainTrack, subWrap, statusRow, abcCard, adv);
   ui.root = root;
@@ -531,6 +596,14 @@ function setMain(node, key) {
   syncAll(node);
 }
 
+function applyAdvOpen(node) {
+  const ui = node._ui;
+  if (!ui?.advBody) return;
+  const open = !!node._bzYue2State.adv_open;
+  ui.advBody.style.display = open ? "block" : "none";
+  ui.advArrow.textContent = open ? "▾" : "▸";
+}
+
 function syncAll(node) {
   if (!node._ui) return;
   updateInputCards(node);
@@ -538,31 +611,45 @@ function syncAll(node) {
   renderSub(node);
   updateAbcCard(node);
   refreshStatus(node);
+  applyAdvOpen(node);
   for (const [key, num] of Object.entries(node._ui.advNums)) {
     num.value = node._bzYue2State[key];
   }
 }
 
 // ==============================================================================
-// 端口中文标签
+// 端口中文标签（照 csglide_cast.js pinCastPortLabels 机制）：
+// configure 会重建 slot 对象，钉过的 label 会丢——后加的口必现裸英文。
+// 所以 onNodeCreated / onConfigure / onConnectionsChange 三时机各钉一遍，
+// configure 后再 rAF+300ms 补钉；框架可能已把 name 本地化成中文，两种形态都要认。
 // ==============================================================================
 const IN_LABELS = {
   style: "风格", lyrics: "歌词", abc: "外部乐谱", clip: "CLIP",
-  audioencoder: "音频编码器", referenceaudio: "参考音频",
+  audioencoder: "音频编码器", referenceaudio: "参考音频", duration: "时长上限",
+  风格: "风格", 歌词: "歌词", 外部乐谱: "外部乐谱", 剪辑: "CLIP",
+  音频编码器: "音频编码器", 参考音频: "参考音频", 时长上限: "时长上限",
 };
 const OUT_LABELS = {
   style: "风格", lyrics: "歌词", abc: "ABC乐谱", activesource: "实际来源",
+  conditioning: "条件", seconds: "秒数", plan: "计划",
+  风格: "风格", 歌词: "歌词", abc乐谱: "ABC乐谱", 实际来源: "实际来源",
+  条件: "条件", 秒数: "秒数", 计划: "计划",
 };
 
 function pinLabels(node) {
   const norm = (s) => (s || "").toLowerCase().replace(/[\s_]+/g, "");
   const apply = (slot, map) => {
     if (!slot) return;
-    const l = map[norm(slot.name)];
+    const l = map[norm(slot.name)] || map[norm(slot.localized_name)];
     if (l) { slot.label = l; slot.localized_name = l; }
   };
   (node.inputs || []).forEach((s) => apply(s, IN_LABELS));
   (node.outputs || []).forEach((s) => apply(s, OUT_LABELS));
+}
+
+function removeUnusedConfigSocket(node) {
+  const i = node.inputs?.findIndex((slot) => (slot.widget?.name ?? slot.name) === "config");
+  if (i >= 0 && node.inputs[i].link == null) node.removeInput(i);
 }
 
 // 隐藏唯一原生 widget（config），照铁律第 4 节
@@ -581,6 +668,8 @@ function hideConfig(node) {
 // ==============================================================================
 function setupPanel(node) {
   hideConfig(node);
+  // config 继续随工作流保存，空插口无需参与「风格」的拖线命中。
+  removeUnusedConfigSocket(node);
   restoreState(node);
 
   node._panelHeight = 540;
@@ -659,11 +748,20 @@ app.registerExtension({
       const r = onConfigure ? onConfigure.apply(this, arguments) : undefined;
       const node = this;
       hideConfig(node);
+      // 宿主完成旧存档的输入索引对齐后，再移除可能随存档恢复的空控件口。
+      queueMicrotask(() => removeUnusedConfigSocket(node));
       restoreState(node);
       if (node._ui) {
         syncAll(node);
         pinLabels(node);
         scheduleFit(node);
+      }
+      // configure 重建 slot 后，Vue 渲染可能晚于本钩子——rAF+300ms 补钉兜底
+      if (typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(() => pinLabels(node));
+      }
+      if (typeof setTimeout === "function") {
+        setTimeout(() => pinLabels(node), 300);
       }
       syncConfig(node);
       return r;
@@ -679,6 +777,7 @@ app.registerExtension({
         refreshStatus(node);
         fitNodeHeight(node);
       }
+      pinLabels(node);
     };
   },
 });

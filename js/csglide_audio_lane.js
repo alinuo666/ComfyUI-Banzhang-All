@@ -489,7 +489,7 @@ export function mountAudioLane(opts = {}) {
         if (seq !== muteSeq || nameOf() !== name) return;
         if (!j["未变化"]) {
           console.log("[audio-lane] 轨静音已写进档案并重切：",
-            j["静音轨数"], "条轨 /", j["重切段数"], "段 · 已生成的成片要重跑才生效");
+            j["静音轨数"], "条轨 /", j["重切段数"], "段");
         }
       } catch (e) {
         if (seq !== muteSeq) return;
@@ -511,7 +511,7 @@ export function mountAudioLane(opts = {}) {
     btn.textContent = !on ? "🔊" : (on === all ? "🔇" : "🔉");
     btn.dataset.state = !on ? "off" : (on === all ? "all" : "some");
     /* 文案要说清代价：这是成片静音，不是只关试听。 */
-    const muteHint = "（写进成片；已生成的段要重跑才生效）";
+    const muteHint = "（影响音频轴导出和下次生成；已混进原声的声音随原声导出）";
     btn.title = (!on ? "整条轨静音：点一下把这一行所有段都静音"
       : (on === all ? "整条轨已静音：点一下全部恢复"
         : `这一行有 ${on}/${all} 段静音：点一下全部静音`)) + muteHint;
@@ -529,9 +529,7 @@ export function mountAudioLane(opts = {}) {
     paintMute(t);
   }
 
-  /* 20261111 方案 B：刷新 / 切工程后从档案还原静音。
-     必须等 refreshBlocks 建齐 t.blocks 再跑，否则遍历到的是空 Map，
-     F5 之后整条轨就悄悄「不静音」了。 */
+  /* 按段恢复静音。波形尚未算完时，音频块和导出也必须读到它。 */
   function applyMuteSeeds() {
     for (const t of tracks) {
       if (t.muteSeed === undefined) continue;
@@ -539,7 +537,7 @@ export function mountAudioLane(opts = {}) {
       delete t.muteSeed;
       if (!seed) continue;
       const set = Array.isArray(seed) ? new Set(seed.map(String)) : null;
-      for (const k of t.blocks.keys()) {
+      for (const k of clipsOf().filter((r) => covers(t, r)).map(segKey)) {
         if (set ? set.has(String(k)) : true) muted.add(muteOf(t, k));
       }
       paintMute(t);
@@ -1921,6 +1919,26 @@ export function mountAudioLane(opts = {}) {
      到齐 —— 否则尺子已就绪、档案还没拉回来时那次通知就被丢掉，块永远停在 2px。 */
   /* 整包切工程也走同一个恢复入口，避免与 ensureSub 的自恢复并发重建。 */
   const apiObj = { box, refresh: ensureSub, primeAudio,
+    exportTracks: () => {
+      if (!film || tracksOwner !== nameOf() || restoreInflight || busy) return null;
+      const result = [];
+      for (const t of tracks) {
+        if (t.placeholder || !t.rel) continue;
+        const blocks = {};
+        for (const row of clipsOf()) {
+          if (!covers(t, row)) continue;
+          const k = segKey(row);
+          /* 波形还在计算也能导出：未建块时复用已恢复的裁剪布局。 */
+          const b = t.blocks.get(k);
+          if (muted.has(muteOf(t, k))) continue;
+          blocks[k] = b ? { f: Math.round(b.from), t: Math.round(b.to),
+            sf: Math.round(b.srcFrom), cuts: b.cuts || [], del: b.dead || [] }
+            : t.layout?.get(k) || {};
+        }
+        if (Object.keys(blocks).length) result.push({ file: t.rel, blocks });
+      }
+      return result;
+    },
     hydrateTracks: (data) => restoreTracks(nameOf(), data),
     sync: () => { renderBlocks(); if (film) void refreshBlocks(false); },
     stopAudio, isPlaying,

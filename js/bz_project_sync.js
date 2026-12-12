@@ -15,7 +15,8 @@
  * ============================================================ */
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
-import { castNodes, rackNodeOf, deskNodeOf, BZ_BAG_VERSION } from "./bz_rack.js";
+import { castNodes, rackNodeOf, deskNodeOf, BZ_BAG_VERSION,
+         beginProjectSwitch, endProjectSwitch } from "./bz_rack.js";
 import { rebuildMediaRackUI } from "./csglide_media_rack.js";
 import { rebuildCastUI } from "./csglide_cast.js";
 import { parseInitial } from "./csglide_cast_core.js";
@@ -467,6 +468,11 @@ async function fetchBundle(name) {
  *  切工程前要 stash，还原前**不能** stash（理由见 adoptCopiedProject）。
  */
 async function applyProjectBundle(castNode, name, data, opts) {
+  /* 切工程守卫：从改 p.name 到灌完媒体架/文案台、广播结束的整段窗口里，
+     媒体架一律不落库（见 bz_rack.beginProjectSwitch 注释）。try/finally 保证
+     中途抛错也释放，不会把落库永久卡死。 */
+  beginProjectSwitch();
+  try {
   const ui = castNode.h3ui;
   const p = castNode.properties.gcast_project;
   const waitMs = Number((opts && opts.waitMs) || 15000);
@@ -548,6 +554,7 @@ async function applyProjectBundle(castNode, name, data, opts) {
     try { ui.monitor && ui.monitor.refresh(); } catch (_) {}
   }, 80);
   return p;
+  } finally { endProjectSwitch(); }
 }
 
 /* ---------------- 切换到旧工程（轴头「历史」菜单） ---------------- */

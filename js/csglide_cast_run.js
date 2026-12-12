@@ -101,6 +101,7 @@ export function installRun(ui) {
       k: r.k, i: r.i, total: r.total, skipped: r.skipped,
       pid: r.pid || null, note: r.note || "", cancel: r.cancel ? 1 : 0,
       stageSignature: r.stageSignature || "", facefixBatch: r.facefixBatch || null,
+      filmSecondStage: r.filmSecondStage || null,
       made: r.made || [], partials: r.partials || [], warnings: r.warnings || [],
       failed: r.failed || [],
     };
@@ -226,6 +227,11 @@ export function installRun(ui) {
       built.prompt.bz_stage_override = stageOverride.slice();
     }
     if (ui.run?.facefixBatch) built.prompt.bz_facefix_batch = ui.run.facefixBatch.id;
+    if (ui.run?.filmSecondStage) {
+      const { stageId, inputBatch } = ui.run.filmSecondStage;
+      built.prompt.bz_stage_override = [stageId];
+      built.prompt.bz_film_second = inputBatch ? { id: inputBatch.id, take: inputBatch.done[clipNow] } : {};
+    }
     projectStore.markBatchPrompt(built.prompt);
     const res = await api.queuePrompt(0, built.prompt);
     const id = res && (res.prompt_id || res.promptId);
@@ -282,10 +288,59 @@ export function installRun(ui) {
     return null;
   }
 
+  function refreshBatchVideoPreviews(entry, id, clip, graph) {
+    const prompt = entry.prompt?.[2];
+    const raw = prompt?.[ui.node.id]?.inputs?.h3_data;
+    let chain;
+    try { chain = JSON.parse(raw).chain; } catch (_) { return; }
+    if (!chain?.name || chain.clip !== clip) return;
+    refreshVideoOutputs(entry.outputs, id, chain.name, clip, graph, entry.meta);
+  }
+
+  function refreshVideoOutputs(outputs, id, name, clip, graph, meta) {
+    if (!name || !clip || ui.run?.pid !== id || ui.run.cancel
+      || ui.castName() !== name || ui.proj()?.shots?.[ui.run.i]?.clip !== clip
+      || app.graph !== graph || graph?.getNodeById(ui.node.id) !== ui.node) return;
+    for (const [outputId, output] of Object.entries(outputs || {})) {
+      const media = output?.painter_output?.[0];
+      if (!media?.filename) continue;
+      if ((media.bz_name && media.bz_name !== name) || (media.bz_cid && media.bz_cid !== clip)) continue;
+      const nodeIds = String(meta?.[outputId]?.display_node || outputId).split(":");
+      const nodeId = nodeIds.pop();
+      let owner = graph;
+      for (const parentId of nodeIds) owner = owner?.getNodeById(parentId)?.subgraph;
+      const node = owner?.getNodeById(nodeId);
+      if ((node?.comfyClass || node?.type) !== "banzhangVideoCombine") continue;
+      const cached = node.properties?.painter_output_cache;
+      if (cached?.filename === media.filename && cached.subfolder === media.subfolder
+        && cached.type === media.type && cached.abs_path === media.abs_path && cached.src_path === media.src_path) continue;
+      try {
+        node.onExecuted?.(output);
+      } catch (err) {
+        console.warn("[导演台] 批跑视频预览回填失败：", outputId, err);
+      }
+    }
+  }
+
+  async function readLiveVideoOutputs(id, name, clip, graph) {
+    const r = await api.fetchApi("/banzhang_api/batch_video_preview?prompt_id=" + encodeURIComponent(id), {
+      signal: AbortSignal.timeout?.(2000),
+    });
+    if (r.status === 404) return false;
+    if (r.ok) {
+      const live = await r.json();
+      refreshVideoOutputs(live.outputs, id, name, clip, graph);
+    }
+    return true;
+  }
+
   /* Polling rather than socket events: it survives a dropped websocket, a tab
      that was backgrounded, and every frontend version. A render is a minute or
      more, so a second between checks costs nothing. */
-  async function waitForPrompt(id) {
+  async function waitForPrompt(id, clip) {
+    const graph = app.graph;
+    const name = ui.castName();
+    let livePreview = true;
     for (;;) {
       if (ui.run && ui.run.cancel) throw new Error("cancelled");
       await sleep(1200);
@@ -295,6 +350,9 @@ export function installRun(ui) {
       const rec = readRun();
       if (rec && rec.cancel && ui.run) ui.run.cancel = true;
       if (ui.run && ui.run.cancel) throw new Error("cancelled");
+      // 新片按节点回填。执行历史仍是整段完成和收片的依据。
+      const live = livePreview
+        ? readLiveVideoOutputs(id, name, clip, graph).catch(() => true) : true;
       let entry = null;
       try {
         const r = await api.fetchApi(`/history/${id}`);
@@ -303,6 +361,7 @@ export function installRun(ui) {
           entry = h && h[id];
         }
       } catch (e) { /* server busy or restarting: try again */ }
+      livePreview = await live;
       if (!entry) continue;
       const s = entry.status || {};
       if (s.status_str === "error") {
@@ -313,9 +372,13 @@ export function installRun(ui) {
         const interrupted = JSON.stringify(entry).includes("execution_interrupted");
         if (interrupted) throw new Error("cancelled");
         console.warn("[H3 Studio] 本次 prompt 为 partial，尝试中央收分段片：", s);
+        refreshBatchVideoPreviews(entry, id, clip, graph);
         return entry;
       }
-      if (s.completed || s.status_str === "success") return entry;
+      if (s.completed || s.status_str === "success") {
+        refreshBatchVideoPreviews(entry, id, clip, graph);
+        return entry;
+      }
     }
   }
 
@@ -482,7 +545,7 @@ export function installRun(ui) {
     return "";
   }
 
-  async function renderAll(mode, scope) {
+  async function renderAll(mode, scope, filmSecondStage = null) {
     /* 清理陈旧的残留 ui.run（如刷新恢复/异常退出后无浮层且无在途任务）：
        避免按钮看起来可点，点下去却被 raw ui.run 静默挡死。 */
     if (ui.run && typeof ui.isReallyRendering === "function" && !ui.isReallyRendering()) {
@@ -492,7 +555,7 @@ export function installRun(ui) {
       projectStore.endRender(ui.node);
       paintRun();
     }
-    if (ui.run || ui._bzRunPreparing) {
+    if (ui.run || ui._bzRunPreparing || ui._bzDeliveryPreparing) {
       ui.lanesFlash?.("正在准备或运行全部分段，请等待当前轮次结束");
       return;
     }
@@ -505,7 +568,7 @@ export function installRun(ui) {
     try {
       ui.paintRenderRow?.();
       ui.stageFlowUpdateControls?.();
-      return await startRenderAll(mode, scope);
+      return await startRenderAll(mode, scope, filmSecondStage);
     } catch (err) {
       const msg = "运行全部分段启动失败：" + ((err && err.message) || err);
       console.error("[H3 Studio]", msg, err);
@@ -515,11 +578,12 @@ export function installRun(ui) {
     finally { ui._bzRunPreparing = false; ui.paintRenderRow?.(); ui.stageFlowUpdateControls?.(); }
   }
 
-  async function startRenderAll(mode, scope) {
+  async function startRenderAll(mode, scope, filmSecondStage) {
     /* 折叠态下 .bzf-view 是 display:none，逐帧预览看不见；全部渲染时强制展开。 */
     try { ui.monitor.setMode?.("normal"); } catch { /* 监视器尚未就绪 */ }
     if (!(await ui.ensureFirstShot({ validate: true }))) return;
     const p = ui.proj();
+    if (filmSecondStage && p.name !== filmSecondStage.name) throw new Error("工程已切换，请重新开始");
     /* 段数硬闸（20261107）：档案有 N 段、工程只有 M 段 = 有段没登记进工程，
        排队集合本身就不全 —— 这时"顺手补齐"是补丁，会掩盖创建端的错。
        直接停、不排队；对账会在刷新时把缺段从档案派生回工程，再点即可。 */
@@ -596,6 +660,9 @@ export function installRun(ui) {
        ask, so it renders even a skipped clip. */
     const range = scopeRange(scope, p.idx >= 0 ? p.idx : 0);
     let queue = scope === "clip" ? range.slice() : range.filter((i) => !p.shots[i].off);
+    if (filmSecondStage && queue.length !== range.length) {
+      throw new Error("整片二采需要时间轴所有分段，请检查跳过状态");
+    }
     if (!queue.length) {
       ui.lanesFlash("该范围内的分段全部被跳过 —— 没有可渲染的段落");
       return;
@@ -607,7 +674,7 @@ export function installRun(ui) {
     const enabledGroups = [...onStages, ...(topology?.observers || []).filter((group) => !offPosts.includes(group.id))];
     const faceNodes = (app.graph?._nodes || []).filter((node) => node.comfyClass === "BanZhang_FaceFixStudio"
       && node.outputs?.some((port) => port.type === "LATENT" && port.links?.length));
-    if (scope === "all" && onStages.some((stage) => stage.order === 1)
+    if (!filmSecondStage && scope === "all" && onStages.some((stage) => stage.order === 1)
       && onStages.every((stage) => stage.order === 1 || faceNodes.some((node) => stage.members.map(String).includes(String(node.id))))
       && enabledGroups.some((group) => faceNodes.some((node) => group.members.map(String).includes(String(node.id))))) {
       const clips = queue.map((index) => String(p.shots[index].clip || ""));
@@ -658,7 +725,7 @@ export function installRun(ui) {
        本轮按渲染按钮旁**当前显示的那一组**统一跑，写进本轮各段并明确说一声
        —— 想各段不同就逐段切过去设（20261026 起不再存「全部渲染前」快照，改错了要手动改回）。
        20261026：重抽档位（redo_mode）已删除，不再统一写它。 */
-    if (queue.length > 1 && ui.st) {
+    if (!filmSecondStage && queue.length > 1 && ui.st) {
       const runHead = Math.max(0, Math.min(4096, Math.round(Number(ui.st.pin_head) || 0)));
       const runTail = Math.max(0, Math.min(4096, Math.round(Number(ui.st.pin_tail) || 0)));
       let n = 0;
@@ -686,12 +753,12 @@ export function installRun(ui) {
     }
 
     ui.stageFlowRepaint?.();
-    const stageSignature = facefixBatch ? executionSignature() : ui.stageFlowSignature?.() || "";
+    const stageSignature = (facefixBatch || filmSecondStage) ? executionSignature() : ui.stageFlowSignature?.() || "";
     projectStore.beginRender(ui.node);
     ui._bzRunPreparing = false;
     ui.run = { driver: true, ctx: RUN_CTX, sig: projSig(), startedAt: Date.now(),
             cancel: false, queue, mode, scope, startIdx, skipped,
-            stageSignature, facefixBatch,
+            stageSignature, facefixBatch, filmSecondStage,
             i: queue[0], k: 0, total: queue.length,
             pid: null, note: "", made: [], partials: [], failed: [] };
     try {
@@ -705,6 +772,9 @@ export function installRun(ui) {
 
   /* 收片登记：把这一段跑出来的成片名记进本轮 —— 结果行与"已完成几段"都读它。 */
   function pushMade(receipt) {
+    if (ui.run.filmSecondStage && (!receipt.segment_film?.filename || !receipt.cont_path?.endsWith(".s2.cont.safetensors"))) {
+      throw new Error("本段未收到二采成片和续接档，请检查二采组的快速解码与视频合并接线");
+    }
     const madeName = (receipt.segment_film &&
       (receipt.segment_film.archived_path || receipt.segment_film.filename)) || "";
     ui.run.made.push(madeName);
@@ -759,7 +829,10 @@ export function installRun(ui) {
         throw new Error("接不上前一段：前一段还没有续拍存档。"
           + "请先选中前一段跑一次（或用「全部渲染」从头跑一遍）");
       }
-      if (ui.st.cont.mode === "latent") {
+      if (ui.run.filmSecondStage) {
+        if (!previous.cont_path) throw new Error("前一段未写入二采续接档");
+        // 二采由后端按导演台段身份读取上一段高清尾部，避免改写本段一采输入。
+      } else if (ui.st.cont.mode === "latent") {
         if (!previous.cont_path) {
           throw new Error("前序片段中央回执缺少 cont 存档路径");
         }
@@ -786,7 +859,7 @@ export function installRun(ui) {
           type: "output",
         });
       }
-      ui.render(); ui.commit(); ui.stash();
+      if (!ui.run.filmSecondStage) { ui.render(); ui.commit(); ui.stash(); }
     }
 
     /* 排队前自检：缺素材**只提醒、不中断**（20261018 用户定）。
@@ -818,7 +891,7 @@ export function installRun(ui) {
 
     ui.run.note = "已入队，等待渲染\u2026"; paintRun();
     ui.stageFlowRepaint?.();
-    if (ui.run.stageSignature && (ui.run.facefixBatch ? executionSignature() : ui.stageFlowSignature?.()) !== ui.run.stageSignature) {
+    if (ui.run.stageSignature && ((ui.run.facefixBatch || ui.run.filmSecondStage) ? executionSignature() : ui.stageFlowSignature?.()) !== ui.run.stageSignature) {
       throw new Error("阶段拓扑或阶段开关已变化，请重新开始本轮运行");
     }
     /* 方案3：低显存分阶模式（段1: 1→2→3 → 段2: 1→2→3）。
@@ -827,7 +900,7 @@ export function installRun(ui) {
        阶段切换时卸载冗余模型，防止 H3(20G) 与 RelayVSR(10G) / 解码帧缓冲撞车 OOM。 */
     const detected = ui.node?.bzStageDetected;
     const onStages = (detected && detected.mode === "group") ? enabledStages(ui.node) : [];
-    if (ui.stagedVram && onStages.length > 1 && !ui.run.facefixBatch) {
+    if (ui.stagedVram && onStages.length > 1 && !ui.run.facefixBatch && !ui.run.filmSecondStage) {
       let s1Receipt = null;
       let lastReceipt = null;
       for (let si = 0; si < onStages.length; si++) {
@@ -837,7 +910,7 @@ export function installRun(ui) {
         const subId = await queueOnce(p.shots[i] && p.shots[i].clip, [stg.id]);
         ui.run.pid = subId; paintRun();
         if (ui.run.cancel) { await cancelPrompt(subId); throw new Error("cancelled"); }
-        await waitForPrompt(subId);
+        await waitForPrompt(subId, p.shots[i].clip);
         ui.run.note = `低显存分阶 · 收片（${stg.title}）…`; paintRun();
         const subCol = await ui.collectRun(p.shots[i], subId);
         const subRec = subCol && subCol.receipt;
@@ -864,7 +937,7 @@ export function installRun(ui) {
        丢掉它、让前面跑过的段白等 —— 「刷新后弹窗没了」的根因就在这里。 */
     ui.run.pid = id; paintRun();
     if (ui.run.cancel) { await cancelPrompt(id); throw new Error("cancelled"); }
-    await waitForPrompt(id);
+    await waitForPrompt(id, p.shots[i].clip);
     /* 中央收片：后端按 prompt_id 与本次拓扑，只认续拍存档下游的分段视频。
        导演台整片口下游的超分/插帧/合并结果不会进入分段时间轴。 */
     ui.run.note = "中央收片…"; paintRun();
@@ -914,7 +987,7 @@ export function installRun(ui) {
           ui.run.pid = start.pid;
           ui.run.note = "刷新恢复：正在接回未跑完的这一段…";
           paintRun();
-          await waitForPrompt(start.pid);
+          await waitForPrompt(start.pid, ui.proj().shots[ui.run.i]?.clip);
           ui.run.note = "中央收片…"; paintRun();
           const collected = await ui.collectRun(ui.proj().shots[ui.run.i], start.pid);
           const receipt = collected && collected.receipt;
@@ -988,6 +1061,8 @@ export function installRun(ui) {
       const warnings = ui.run ? (ui.run.warnings || []).slice() : [];
       const failed = ui.run ? (ui.run.failed || []).slice() : [];
       const at = ui.run ? ui.run.i : startIdx;
+      const filmSecondStage = ui.run?.filmSecondStage;
+      const total = ui.run?.total;
       ui.run = null;
       beatTimer(false);        /* 心跳先停：再写就把这一轮又写回存档了 */
       /* 渲染结束：交回编辑态，前端恢复权威（此时各段已是后端新值，且
@@ -1037,6 +1112,9 @@ export function installRun(ui) {
       /* 刷新是一次网络来回，失败不该把整轮渲染的收尾打断 —— 画面晚一点刷出来，
          也比在 finally 里抛个错让人以为渲染失败强。 */
       await ui.monitor.refresh().catch(() => {});
+      if (filmSecondStage && !stopped && !failed.length && !partials.length && made.length === total) {
+        await ui.exportSecondStageFilm(filmSecondStage.name, total);
+      }
     }
   }
 
@@ -1069,6 +1147,7 @@ export function installRun(ui) {
       queue, mode: rec.mode, scope: rec.scope, startIdx: rec.startIdx,
       cancel: false, i: rec.i, k: rec.k, total: rec.total || queue.length,
       stageSignature: rec.stageSignature || "", facefixBatch: rec.facefixBatch || null,
+      filmSecondStage: rec.filmSecondStage || null,
       skipped: rec.skipped || 0, pid: rec.pid || null,
       note: driver ? "刷新后已接回渲染进度…" : (rec.note || ""),
       made: (rec.made || []).slice(),

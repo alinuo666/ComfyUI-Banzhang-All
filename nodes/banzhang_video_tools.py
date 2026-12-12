@@ -24,6 +24,7 @@ import json
 import shutil
 import fractions
 import mimetypes
+from collections import OrderedDict
 
 try:
     import av  # PyAV：ffmpeg 库随 Python 包自带，无需系统安装 ffmpeg
@@ -45,6 +46,7 @@ from ..banzhang_ffmpeg import find_ffmpeg as _find_ffmpeg  # noqa: E402
 ffmpeg_path = _find_ffmpeg()
 
 _FFMPEG_CACHE = {"exe": None}
+_MP4_444_10BIT = "MP4 (H264/10位 4:4:4)"
 
 
 def _ffmpeg_exe():
@@ -134,7 +136,41 @@ except Exception as e:
     HAS_SERVER = False
     print(f"⚠️ [班长] 无法导入 PromptServer，文件夹打开接口不可用: {e}")
 
+_批跑新片 = OrderedDict()
+_批跑新片锁 = threading.Lock()
+
+
+def _记录批跑新片(result, node_id):
+    """成品写盘后立即登记，供还在执行后续阶段的导演台读取。"""
+    output = result.get("ui") or {}
+    media = next(iter(output.get("painter_output") or ()), None)
+    if not media or not media.get("filename") or not media.get("bz_name") or not media.get("bz_cid"):
+        return
+    try:
+        from comfy_execution.utils import current_prompt_id
+    except ImportError:
+        return
+    prompt_id = current_prompt_id.get()
+    if not prompt_id or node_id is None:
+        return
+    preview = {"painter_output": [dict(media)]}
+    if output.get("detail_info"):
+        preview["detail_info"] = list(output["detail_info"])
+    with _批跑新片锁:
+        _批跑新片.setdefault(prompt_id, {})[str(node_id)] = preview
+        _批跑新片.move_to_end(prompt_id)
+        if len(_批跑新片) > 128:
+            _批跑新片.popitem(last=False)
+
+
 if HAS_SERVER:
+    @PromptServer.instance.routes.get("/banzhang_api/batch_video_preview")
+    async def 读取批跑新片接口(request):
+        prompt_id = request.query.get("prompt_id") or ""
+        with _批跑新片锁:
+            outputs = dict(_批跑新片.get(prompt_id, {}))
+        return web.json_response({"outputs": outputs}, headers={"Cache-Control": "no-store"})
+
     @PromptServer.instance.routes.post("/banzhang_api/open_folder")
     async def 打开文件夹接口(request):
         try:
@@ -636,6 +672,13 @@ def _build_encode_candidates(fmt_str, w_ext, h_ext, n_frames, ext, fps=24.0):
     def wrap(args):
         return args + mux
 
+    if fmt_str == _MP4_444_10BIT:
+        return [("H264 10 位 4:4:4", wrap([
+            "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv444p10le",
+            "-c:v", "libx264", "-profile:v", "high444", "-crf", "10", "-preset", "medium",
+            "-pix_fmt", "+yuv444p10le", "-colorspace", "bt709", "-color_range", "tv",
+        ]))]
+
     # ProRes / WEBM 无硬件编码器，直接走原 CPU 链路
     if "ProRes" in fmt_str:
         return [
@@ -736,7 +779,7 @@ def _规整通道(images):
         return images
 
 
-def _ffmpeg_encode_frames(images, n_frames, w_ext, h_ext, fps, out_path, candidates, audio_args, err_tmp, pbar=None, out_fmt=None, out_duration=None, 帧流=None):
+def _ffmpeg_encode_frames(images, n_frames, w_ext, h_ext, fps, out_path, candidates, audio_args, err_tmp, pbar=None, out_fmt=None, out_duration=None, 帧流=None, 高精度=False):
     """管道喂原始 RGB 帧给 ffmpeg 子进程编码；候选参数逐个尝试，成功即返回。
 
     out_fmt：显式容器格式（part 文件后缀不可识别，必须显式指定）。
@@ -758,6 +801,12 @@ def _ffmpeg_encode_frames(images, n_frames, w_ext, h_ext, fps, out_path, candida
             "把该目录加杀毒白名单，或设环境变量 BANZHANG_FFMPEG_DIR 指向一份完好的 ffmpeg。"
         ), ""
 
+    if 高精度:
+        if 帧流 is not None and not callable(getattr(帧流, "批次rgb48", None)):
+            raise ValueError("10 位 4:4:4 需要高精度帧流，请改接支持高精度帧流的 H3 VAE 快速解码或浮点图像。")
+        if 帧流 is None and not images.is_floating_point():
+            raise ValueError("10 位 4:4:4 需要浮点图像，请接入 8 位转换前的图像。")
+
     for idx, (label, vargs) in enumerate(candidates):
         proc = None
         batches = None
@@ -774,26 +823,26 @@ def _ffmpeg_encode_frames(images, n_frames, w_ext, h_ext, fps, out_path, candida
                 os.remove(out_path)
             cmd = [
                 _ffmpeg_exe(), "-y", "-hide_banner", "-loglevel", "error",
-                "-f", "rawvideo", "-pix_fmt", "rgb24",
+                "-f", "rawvideo", "-pix_fmt", "rgb48le" if 高精度 else "rgb24",
                 "-s", f"{w_ext}x{h_ext}", "-r", str(fps), "-i", "pipe:0",
             ] + audio_args + vargs + (["-t", f"{out_duration:.6f}"] if out_duration else []) + (["-f", out_fmt] if out_fmt else []) + [out_path]
             with open(err_tmp, "w", encoding="utf-8", errors="replace") as err_f:
                 proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=err_f)
-                # 批量转 uint8 后整块写入：帧在 GPU 时直接在 GPU 上转换，
-                # 传输量从 float32(12B/像素) 降到 uint8(3B/像素)，并减少 Python 逐帧开销
-                batch = max(1, min(32, 20000000 // max(1, w_ext * h_ext)))
+                # 在源设备上量化为编码所需的 RGB 帧，按批传输以减少逐帧开销。
+                batch_pixels = 10000000 if 高精度 else 20000000
+                batch = max(1, min(32, batch_pixels // max(1, w_ext * h_ext)))
                 if 帧流 is None and images.is_cuda:
                     # 按实时可用显存再收一次上限（只用一半），显存紧张时自动缩小批次
                     try:
                         free_bytes, _ = torch.cuda.mem_get_info()
-                        per_frame = w_ext * h_ext * 3 * 5  # float32 中间量 + uint8 结果
+                        per_frame = w_ext * h_ext * 3 * (6 if 高精度 else 5)
                         batch = max(1, min(batch, int(free_bytes * 0.5) // per_frame))
                     except Exception:
                         pass
                 if 帧流 is not None:
                     # 每个编码档位独立读取帧流。解码错误直接上报，编码器错误才降级。
                     reading_frames = True
-                    batches = iter(帧流.批次(batch))
+                    batches = iter(帧流.批次rgb48(batch) if 高精度 else 帧流.批次(batch))
                     while True:
                         reading_frames = True
                         try:
@@ -810,16 +859,17 @@ def _ffmpeg_encode_frames(images, n_frames, w_ext, h_ext, fps, out_path, candida
                     for s in range(0, n_frames, batch):
                         e = min(s + batch, n_frames)
                         chunk = images[s:e, :h_ext, :w_ext]
-                        try:
-                            u8 = chunk if chunk.dtype == torch.uint8 else chunk.mul(255).round_().clamp_(0, 255).to(torch.uint8)
-                            if chunk.is_cuda:
-                                u8 = u8.cpu().numpy()
-                            else:
-                                u8 = u8.numpy()
-                        except Exception:
-                            # 显存不足等：退回 CPU 逐帧转换，保证能出片
-                            u8 = np.stack([_帧转u8(images[i][:h_ext, :w_ext]) for i in range(s, e)])
-                        proc.stdin.write(np.ascontiguousarray(u8).tobytes())
+                        if 高精度:
+                            rgb = chunk.float().mul(65535).round_().clamp_(0, 65535).to(torch.uint16)
+                            rgb = rgb.cpu().numpy()
+                        else:
+                            try:
+                                rgb = chunk if chunk.dtype == torch.uint8 else chunk.mul(255).round_().clamp_(0, 255).to(torch.uint8)
+                                rgb = rgb.cpu().numpy()
+                            except Exception:
+                                # 显存不足等：退回 CPU 逐帧转换，保证能出片
+                                rgb = np.stack([_帧转u8(images[i][:h_ext, :w_ext]) for i in range(s, e)])
+                        proc.stdin.write(memoryview(np.ascontiguousarray(rgb)).cast("B"))
                         if pbar is not None:
                             pbar.update(e - s)
                 proc.stdin.close()
@@ -1747,6 +1797,7 @@ class banzhangVideoCombine:
                     "WEBM (网页/透明)",
                     "GIF (动图)",
                     "WEBP (动图)",
+                    _MP4_444_10BIT,
                 ],),
                 "🏷️ 文件前缀": ("STRING", {"default": "班长作品"}),
                 "💾 保存元数据": ("BOOLEAN", {"default": True}),
@@ -1893,6 +1944,7 @@ class banzhangVideoCombine:
             return {"ui": {}, "result": (None, None, None)}
         try:
             ret = self._combine_impl(**kwargs)
+            _记录批跑新片(ret, kwargs.get("unique_id"))
             # 先缩小未接线的图像输出，避免整段帧经结果再次进入缓存。
             ret = self._按需透传(ret, kwargs)
             self._回收已消费帧(kwargs.get("prompt"), kwargs.get("unique_id"),
@@ -2020,6 +2072,8 @@ class banzhangVideoCombine:
 
             # 出口 1：接了成品视频 → 直接采用，不重新编码
             if ctx["src_path"]:
+                if ctx["fmt_str"] == _MP4_444_10BIT:
+                    raise ValueError("10 位 4:4:4 需要从图像编码。请断开「🎬 视频文件」，改接「🖼️ 图像」。")
                 return self._出口成品直采(ctx)
             if kwargs.get("🎬 视频文件") is not None and ctx["images"] is None and ctx["帧流"] is None:
                 raise RuntimeError(
@@ -2037,7 +2091,7 @@ class banzhangVideoCombine:
             ctx.update(self._读尺寸(ctx["images"]))
 
             # 出口 3：单张图且没接音频 → 存 PNG（接了音频说明就是要一段视频）
-            if ctx["n_frames"] == 1 and ctx["audio"] is None:
+            if ctx["n_frames"] == 1 and ctx["audio"] is None and ctx["fmt_str"] != _MP4_444_10BIT:
                 ret = self._save_images(ctx["images_out"] if ctx.get("images_out") is not None else ctx["images"],
                                         ctx["prefix"], ctx["node_id"],
                                         ctx["custom_path"], ctx["prompt"],
@@ -2073,7 +2127,7 @@ class banzhangVideoCombine:
         # 拿到的对象若带「批次」方法(torch.Tensor 没有), 自动转成帧流走流式写盘,
         # 用户原来接「🖼️ 图像」的线一根都不用动。
         if 帧流 is None and images is not None and hasattr(images, "批次"):
-            print("[视频合并] 「🖼️ 图像」口收到 uint8 帧包 → 分批编码写盘")
+            print("[视频合并] 「🖼️ 图像」口收到帧流 → 分批编码写盘")
             帧流 = images
             images = None
 
@@ -2230,16 +2284,20 @@ class banzhangVideoCombine:
         直接一次性拼齐，表现与今天一致 —— 紧凑帧包只让 mp4/mov/mkv/webm 受益。
         """
         st = ctx["帧流"]
+        高精度 = ctx["fmt_str"] == _MP4_444_10BIT
+        if 高精度:
+            if not callable(getattr(st, "批次rgb48", None)):
+                raise ValueError("10 位 4:4:4 需要高精度帧流，请改接支持高精度帧流的 H3 VAE 快速解码或浮点图像。")
         if (not getattr(st, "宽", 0) or not getattr(st, "高", 0)) and hasattr(st, "解"):
             st = st.解()  # 兼容旧帧包，尺寸在解码后才可用
         ctx.update({"n_frames": st.帧数, "h": st.高, "w": st.宽,
                     "w_ext": (st.宽 // 2) * 2, "h_ext": (st.高 // 2) * 2})
-        if ctx["is_anim"] or not _has_ffmpeg():
+        if not 高精度 and (ctx["is_anim"] or not _has_ffmpeg()):
             ctx["images"] = st.pull_all()
             ctx["帧流"] = None
             return self._出口编码(ctx)
         if self._图像透传有下游(ctx.get("prompt"), ctx.get("node_id")):
-            ctx["images"] = ctx["images_out"] = st.pull_all()
+            ctx["images"] = ctx["images_out"] = st.pull_all(高精度=True) if 高精度 else st.pull_all()
             ctx["帧流"] = None
         else:
             print(f"[Banzhang] 帧流出片：{st.帧数} 帧 {st.宽}x{st.高}，按块读取并编码")
@@ -2247,6 +2305,10 @@ class banzhangVideoCombine:
 
     def _出口编码(self, ctx):
         """编码路径的唯一装配点：准备 → 按格式分派 → 写报告 → 返回。"""
+        if ctx["fmt_str"] == _MP4_444_10BIT:
+            if not _has_ffmpeg():
+                raise RuntimeError("10 位 4:4:4 需要 FFmpeg 和支持该格式的 libx264 编码器。")
+            ctx["w_ext"], ctx["h_ext"] = ctx["w"], ctx["h"]
         self._准备输出(ctx)
 
         if ctx["is_anim"]:
@@ -2384,7 +2446,7 @@ class banzhangVideoCombine:
                 print(f"[Banzhang] 待编码 {ctx['n_frames']} 帧 {ctx['w_ext']}x{ctx['h_ext']}，张量约 {frame_mem_gb:.2f} GB")
             else:
                 print(f"[Banzhang] 待编码 {ctx['n_frames']} 帧 {ctx['w_ext']}x{ctx['h_ext']}，"
-                      f"帧流模式（分批读取 uint8）")
+                      f"帧流模式（分批读取{'高精度' if ctx['fmt_str'] == _MP4_444_10BIT else '8 位'}帧）")
             usage = shutil.disk_usage(ctx["save_dir"])
             # ProRes 码率约为 H264 的 10 倍以上，H265 CRF4 也远高于常规，按格式放大估算
             系数 = 1.2 if "ProRes" in ctx["fmt_str"] else (0.5 if "H265" in ctx["fmt_str"] else 0.35)
@@ -2453,7 +2515,7 @@ class banzhangVideoCombine:
             ok, enc_err, ctx["used_label"] = _ffmpeg_encode_frames(
                 ctx["images"], ctx["n_frames"], ctx["w_ext"], ctx["h_ext"], ctx["out_fps"],
                 part_path, candidates, audio_args, err_tmp, ctx["pbar"], out_fmt, 时长上限,
-                帧流=ctx.get("帧流")
+                帧流=ctx.get("帧流"), 高精度=ctx["fmt_str"] == _MP4_444_10BIT
             )
         except BaseException:
             # 解码失败或中断时，半成品不能当作一次正常编码输出。
@@ -2835,7 +2897,7 @@ class MusicPlayerWithLyricsNode:
 
 class BanZhang_LyricsInput:
     """📝 手动输入歌词：可直接手输，也可接入上游文本。
-    不固定（跟随）时透传传入文本并回填到节点编辑框；节点上点「📌 固定」后
+    跟随时原样回填并输出上游文本。节点上点「📌 固定」后
     布尔置真，框内内容定格为本地副本，可自由编辑，运行/刷新都不再被上游覆盖；
     再点「🔓 取消固定」恢复跟随。"""
 
@@ -2853,7 +2915,7 @@ class BanZhang_LyricsInput:
             },
             "optional": {
                 "text_in": ("STRING", {"forceInput": True,
-                               "tooltip": "上游文本（如「加载歌词文件」、LLM 输出）。未固定时输出并回填到编辑框；点「固定」后定格为本地副本"}),
+                               "tooltip": "上游文本会原样回填和输出，保留包裹符、空格与换行；点「固定」后使用本地编辑的内容。"}),
             },
         }
 
@@ -2876,20 +2938,11 @@ class BanZhang_LyricsInput:
         local = kwargs.get("📝 歌词文本", "") or ""
         pinned = self._normalize_pinned(kwargs.get("pinned", False))
         # 接线与否看键是否存在；空串是合法传入值(上游字段为空)，必须能清空本地旧内容
-        connected = "text_in" in kwargs
-        incoming = kwargs.get("text_in", None)
-        incoming_text = "" if incoming is None else str(incoming)
-
-        if not pinned and connected:
-            out_text = incoming_text
-        else:
-            out_text = local
-
-        result_ui = {}
-        if not pinned and connected:
-            # 跟随态始终回填(含空串→前端清空编辑框)
-            result_ui["incoming_text"] = [incoming_text]
-        return {"ui": result_ui, "result": (out_text.strip(),)}
+        if not pinned and "text_in" in kwargs:
+            incoming = kwargs["text_in"]
+            text = "" if incoming is None else str(incoming)
+            return {"ui": {"incoming_text": [text]}, "result": (text,)}
+        return {"ui": {}, "result": (local,)}
 
 
 class BanZhang_LoadLyricsFile:

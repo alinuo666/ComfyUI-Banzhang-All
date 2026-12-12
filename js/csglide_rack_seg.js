@@ -7,7 +7,8 @@
  * 见 bz_rack.js。
  * ============================================================ */
 import { castProject, castShotRack,
-         onCastChange, emitRackChange, BZ_BAG_VERSION } from "./bz_rack.js";
+         onCastChange, emitRackChange, BZ_BAG_VERSION,
+         isProjectSwitching } from "./bz_rack.js";
 import { bzStore } from "./bz_store.js";
 import { saveRack } from "./bz_project_sync.js";
 import { pullSeg, normRack, isRealCid, invalidateSeg } from "./bz_seg.js";
@@ -58,7 +59,10 @@ export function installSeg(ui) {
      （参照图替换的跨段还原）靠它区分"已落库"与"静默没落"——否则用户看到
      「已还原」，刷新后中央库又把旧架面灌回来。原有调用方一律忽略返回值。 */
   function scheduleRackSave(cid) {
-    if (!cid || hydrating) return false;
+    /* hydrating：hydrateRacks 同步灌库期间；isProjectSwitching：整段切工程
+       （含 await 窗口）期间 —— 二者任一立起都不落库，杜绝旧空架面记到新工程
+       名下被 save_rack 先删后写清光（20261210 根因，见 bz_rack 守卫注释）。 */
+    if (!cid || hydrating || isProjectSwitching()) return false;
     const p = castProject(ui.node);
     const name = (p && p.name) || "";
     if (!name) return false;

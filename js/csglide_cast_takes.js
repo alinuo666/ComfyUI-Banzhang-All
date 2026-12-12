@@ -69,10 +69,16 @@ export function installTakes(ui) {
       if (!r.current) {
         const del = el("button", "gcast-take-del", "🗑");
         del.title = `删掉第 ${r.take} 版 —— 连同它的潜空间与成片一起删，不可恢复`;
-        del.onclick = (e) => {
+        del.onclick = async (e) => {
           e.stopPropagation();        /* 别让这一下穿到「切版本」那个按钮上 */
-          closeMenu();
-          dropTake(cid, r.take);
+          /* 删除不关菜单（20261211 用户定）：删完原地刷新版本清单，可连删多版；
+             菜单只由「点空白处」收起（openMenu 的 pointerdown 监听）。 */
+          del.disabled = true;
+          const ok = await dropTake(cid, r.take);
+          if (!ok) { del.disabled = false; return; }
+          if (!holder.isConnected) return;   /* 等待期间菜单已被点空白关掉 */
+          holder.textContent = "";
+          paintTakeGroup(holder, clipRow);
         };
         row.append(del);
       }
@@ -155,15 +161,17 @@ export function installTakes(ui) {
 
   async function dropTake(cid, take) {
     const name = ui.castName();
-    if (!name) return;
+    if (!name) return false;
     /* 不弹确认（点删除就删）。删掉的是非当前版，正在用的那一版不受影响。 */
     try {
       await takeJSON({ name, id: cid, take, drop: true });
       await ui.monitor.refresh();
       ui.paintSegTools();
       ui.lanesFlash(`已删掉第 ${take} 版（潜空间与成片一起删除，不可恢复）`);
+      return true;
     } catch (err) {
       ui.lanesFlash(`删版本失败：${err.message || err}`);
+      return false;
     }
   }
 

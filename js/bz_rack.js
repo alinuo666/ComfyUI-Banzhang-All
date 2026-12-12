@@ -21,6 +21,21 @@ import { bzStore } from "./bz_store.js";
  */
 export const BZ_BAG_VERSION = 20261013;
 
+/* 切工程守卫（20261210「切历史工程后媒体架素材消失」根因修复）。
+   applyProjectBundle 会**先**把 gcast_project.name 改成目标工程，再异步灌
+   媒体架（await waitRack / waitDesk）。这段窗口里架面还停在上一部片子（常为
+   空架），而 scheduleRackSave 落库时是**现读** castProject().name —— 任何此时
+   溜进来的媒体架 commit（在途 B1 中央对账、store/广播回调）都会把旧空架面记到
+   **新工程**名下；后端 save_rack 先 DELETE 后 INSERT，一次空写就把目标工程整段
+   素材行删光（asset_pool 还在、rack_refs 归零正是这个指纹）。
+   守卫在整段切换期间立起，scheduleRackSave 见它一律不落库；切换结束时架面已
+   等于刚灌入的档案（=库），不丢任何该落的写。定义在本无环基础模块，媒体架与
+   同步中枢都从这里取，避免再引模块环。 */
+let _switchDepth = 0;
+export function beginProjectSwitch() { _switchDepth++; }
+export function endProjectSwitch() { _switchDepth = Math.max(0, _switchDepth - 1); }
+export function isProjectSwitching() { return _switchDepth > 0; }
+
 /** 真正的媒体架节点：带 rack_data widget（或已挂 gmr）的那个。
  *  文案台只是透传 H3_REFS，两样都没有 —— 不能拿它当媒体架。 */
 function isRackNode(n) {

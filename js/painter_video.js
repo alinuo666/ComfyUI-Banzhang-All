@@ -44,13 +44,14 @@ const BZ_IDLE_RELEASE_MS = 20000;
 function bzSetVideoSrc(v, src) {
     // 统一入口：任何直接赋 src 的地方都必须走这里，否则会把已释放状态
     // 的旧 src 留在 _bzReleased 里，点播放时盖回旧片
+    v._bzResetSeek?.();
     v._bzReleased = null;
     clearTimeout(v._bzIdleTimer);
     v._bzIdleTimer = null;
     v.src = src;
 }
 function bzReleaseVideoBuffer(v) {
-    if (!v || !v.getAttribute("src")) return;
+    if (!v || v._bzScrubbing || !v.getAttribute("src")) return;
     // 执行时再判一次：定时器是在「非同步」时刻排下的，到点时可能已经进了同步。
     // 只在排程处判会被跨过，症状是「开着同步，20 秒后画面突然冻住不动」。
     if (window.VideoSyncController?.enabled) return;
@@ -82,19 +83,20 @@ function bzCancelRelease(v) {
     v._bzIdleTimer = null;
 }
 // 有人要播放：必要时先把缓冲装回（有 0.3~2s 重载延迟）
-function bzEnsureVideoSrc(v, onReady) {
+function bzEnsureVideoSrc(v, onReady, restorePosition = true) {
     const r = v?._bzReleased;
     if (!r) { onReady?.(); return; }
     v._bzReleased = null;
     clearTimeout(v._bzIdleTimer);   // 上一轮排的释放到点会把刚装回的又抽走
     v._bzIdleTimer = null;
     v.src = r.src;
+    if (!restorePosition) return;
     const seek = () => { try { v.currentTime = r.t; } catch (_) {} bzShowFrame(v, true); onReady?.(); };
     if (v.readyState >= 1) seek();
     else v.addEventListener("loadedmetadata", seek, { once: true });
 }
 // 画面只有两个来源：播放中的原片、停下来的那一帧。暂停瞬间直接从原片截，
-// 不经过后端也不降分辨率；拖时间轴才由 bzFetchFrame 按帧号去后端取。
+// 独立预览从原片截图，同步预览或原片解码失败时才交给后端取帧。
 function bzCaptureCurrentFrame(v, img) {
     if (!img || img._bzIsStillMode || !v.videoWidth || !v.videoHeight) return false;
     try {
@@ -108,32 +110,29 @@ function bzCaptureCurrentFrame(v, img) {
     } catch (_) { return false; }
 }
 
-// 片源卸掉后拖时间轴不依赖 <video>，只向后端要这一帧：
-// fast 跟手、松手换 full 原尺寸；token 挡住「拖过头旧帧贴回来」。
+// 同步预览和不能原生解码的片源可用后端取帧。
 function bzFrameInfo(node) {
     const d = node?.properties?.["painter_output_cache"];
     return d?.src_path ? { path: d.src_path, frames: Number(d.frame_count) || 0,
                           fps: Number(d.fps) || 24 } : null;
 }
-function bzFetchFrame(node, v, frame, mode) {
+async function bzFetchFrame(node, v, frame, mode, isCurrent) {
     const info = bzFrameInfo(node);
     if (!info) return;
     const img = v.parentElement?.querySelector("img.bz-still");
     if (!img || img._bzIsStillMode) return;
-    const token = (v._bzFrameToken = (v._bzFrameToken || 0) + 1);
     const url = "/banzhang/video_frame?path=" + encodeURIComponent(info.path)
         + "&frame=" + Math.max(0, Math.round(frame)) + "&mode=" + mode;
-    fetch(url).then(r => { if (!r.ok) throw new Error(String(r.status)); return r.blob(); })
-        .then(blob => {
-            if (token !== v._bzFrameToken) return;
-            const obj = URL.createObjectURL(blob);
-            if (img._bzObjURL) URL.revokeObjectURL(img._bzObjURL);
-            img._bzObjURL = obj;
-            img.src = obj;
-            v.style.display = "none";
-            img.style.display = "block";
-            if (v._bzPlayBtn) v._bzPlayBtn.innerText = "▶️";
-        }).catch(() => {});
+    try {
+        const response = await fetch(url);
+        if (!response.ok) return;
+        const blob = await response.blob();
+        if (!isCurrent()) return;
+        if (img._bzObjURL) URL.revokeObjectURL(img._bzObjURL);
+        img._bzObjURL = URL.createObjectURL(blob);
+        img.src = img._bzObjURL;
+        bzShowFrame(v, false);
+    } catch (_) { /* 片源不可用时保留当前画面 */ }
 }
 
 // video / 静态帧二选一显示。图片模式的图就是正式内容，不参与切换。
@@ -149,6 +148,121 @@ function bzShowFrame(v, showVideo) {
     // 从未播放过就不会触发 pause 事件，图标会一直撒谎显示 ⏸️。
     const btn = v._bzPlayBtn;
     if (btn) btn.innerText = (showVideo && !v.paused) ? "⏸️" : "▶️";
+}
+
+function bzInstallPreviewSeek(node, video, seek, timeText) {
+    let target = null;
+    let raf = null;
+    let fetching = false;
+    let playAfterSeek = false;
+    let duration = 0;
+
+    const fps = () => node._painter_fps || bzFrameInfo(node)?.fps || 24;
+    const mediaDuration = () => {
+        if (Number.isFinite(video.duration) && video.duration > 0) duration = video.duration;
+        return duration || (node._painter_frames || bzFrameInfo(node)?.frames || 0) / fps();
+    };
+    function paint(percent, time) {
+        const seconds = Math.max(0, Math.floor(time));
+        timeText.textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+        seek.style.background = `linear-gradient(to right, #777 ${percent}%, #333 ${percent}%)`;
+    }
+    function finish(native) {
+        target = null;
+        video._bzScrubbing = false;
+        if (playAfterSeek) {
+            playAfterSeek = false;
+            bzEnsureVideoSrc(video, () => video.play().catch(() => {}));
+        } else if (native) {
+            bzReleaseVideoBuffer(video);
+        }
+    }
+    function schedule() {
+        if (!target || raf !== null) return;
+        raf = requestAnimationFrame(() => { raf = null; applyTarget(); });
+    }
+    function applyTarget() {
+        const next = target;
+        if (!next) return;
+        const length = mediaDuration();
+        const time = Math.min(next.percent * length / 100, Math.max(0, length - 0.5 / fps()));
+        if (next.sync || video.error) {
+            if (fetching || next.requested) return;
+            next.requested = true;
+            fetching = true;
+            const frames = node._painter_frames || bzFrameInfo(node)?.frames || Math.ceil(length * fps());
+            const frame = Math.min(Math.max(0, frames - 1), Math.round(time * fps()));
+            bzFetchFrame(node, video, frame, next.final ? "full" : "fast", () => target === next).finally(() => {
+                fetching = false;
+                if (target === next && next.final) finish(false);
+                else if (target !== next) schedule();
+            });
+            return;
+        }
+        // 原生解码一次只等一个 seek，期间只记住最新鼠标位置。
+        if (video.readyState < 1 || video.seeking) return;
+        if (Math.abs(video.currentTime - time) > 0.001) {
+            video.currentTime = time;
+            if (video.seeking) return;
+        }
+        if (video.readyState >= 2) {
+            bzShowFrame(video, true);
+            if (next.final) finish(true);
+        }
+    }
+    function move(event, final) {
+        event.stopPropagation();
+        const percent = Number(seek.value);
+        const sync = !!window.VideoSyncController?.enabled;
+        target = { percent, sync, final };
+        video._bzScrubbing = true;
+        const time = percent * mediaDuration() / 100;
+        paint(percent, time);
+        if (sync) {
+            if (video._bzReleased) video._bzReleased.t = time;
+        } else {
+            bzCancelRelease(video);
+            if (!video.paused) video.pause();
+            if (video._bzReleased) bzEnsureVideoSrc(video, null, false);
+        }
+        schedule();
+    }
+
+    video._bzResetSeek = () => {
+        target = null;
+        playAfterSeek = false;
+        duration = 0;
+        video._bzScrubbing = false;
+        if (raf !== null) cancelAnimationFrame(raf);
+        raf = null;
+    };
+    video._bzFinishSeekThenPlay = () => {
+        if (!target || target.sync) return false;
+        playAfterSeek = true;
+        target.final = true;
+        schedule();
+        return true;
+    };
+    video.ontimeupdate = () => {
+        if (target || !Number.isFinite(video.duration) || !video.duration) return;
+        const percent = video.currentTime / mediaDuration() * 100;
+        seek.value = percent;
+        paint(percent, video.currentTime);
+    };
+    video.addEventListener("loadedmetadata", () => { mediaDuration(); schedule(); });
+    for (const event of ["loadeddata", "seeked", "error"]) {
+        video.addEventListener(event, schedule);
+    }
+    seek.oninput = (event) => move(event, false);
+    seek.onchange = (event) => move(event, true);
+    seek.addEventListener("keydown", (event) => {
+        // 画布也监听方向键，滑块有焦点时保留浏览器的原生定位。
+        if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"].includes(event.key)) {
+            event.stopPropagation();
+        }
+    });
+    seek.addEventListener("pointerup", (event) => { if (target && !target.final) move(event, true); });
+    seek.addEventListener("pointercancel", (event) => { if (target) move(event, true); });
 }
 
 const VideoSyncController = {
@@ -603,6 +717,13 @@ font-family:inherit;transition:background .12s}
 .bz-btn:hover{background:rgba(255,255,255,.13)}
 .bz-btn.main{flex:1.4;background:#3a6ea5;border-color:#4a80bb;color:#fff;font-weight:600}
 .bz-btn.main:hover{background:#4a80bb}
+.bz-preview-fullscreen{padding:0 3px;border:0;border-radius:4px;background:transparent;
+color:#eee;cursor:pointer;font:18px/24px 'Segoe UI Symbol',sans-serif;flex:none}
+.bz-preview-fullscreen:hover,.bz-preview-fullscreen:focus-visible{background:#ffffff22}
+.bz-video-preview:fullscreen{background:#000 !important;border:0 !important;border-radius:0 !important}
+.bz-video-preview:fullscreen > .painter-info-panel,
+.bz-video-preview:fullscreen > .bz-fold-btn,
+.bz-video-preview:fullscreen .bz-tune-btn{display:none !important}
 .bz-tune-msg{padding:0 11px 9px;font-size:10.5px;line-height:1.4;color:#8a8a92;min-height:13px}
 `;
     document.head.appendChild(s);
@@ -844,7 +965,7 @@ app.registerExtension({
             // 容器自带 1px 边框且 box-sizing:border-box → 内容区比元素矮 2px，
             // 不补回来画面就差这 2px，contain 立刻补出黑边。边框只跟样式有关，
             // 量到一次就缓存；DOM 还没挂载时 offsetHeight 是 0，测出来 0 就不缓存。
-            if (el._bzChrome == null && el.offsetHeight > 0) {
+            if (el._bzChrome == null && el.offsetHeight > 0 && document.fullscreenElement !== el) {
                 el._bzChrome = Math.max(0, el.offsetHeight - el.clientHeight);
             }
             return m + (el._bzChrome || 0);
@@ -880,7 +1001,9 @@ app.registerExtension({
         // 只缓存「节点宽 − 容器宽」这个差值 —— 它只跟官方布局有关、与当前宽度无关，
         // 用于 DOM 还没挂载（onConfigure / 移出视口）时兜底。
         function previewContentW(node, widget) {
-            const live = widget?.element?.clientWidth || 0;
+            const el = widget?.element;
+            // 全屏宽度属于播放器，不能写进画布节点的尺寸缓存。
+            const live = document.fullscreenElement === el ? 0 : el?.clientWidth || 0;
             const nodeW = Math.round(node.size?.[0] || 0);
             if (live > 0) {
                 if (nodeW > 0) node._bz_winset = nodeW - live;   // 只记差值，不记绝对值
@@ -924,6 +1047,7 @@ app.registerExtension({
             if (!el || el._bzRO) return;
             el._bzRO = new ResizeObserver(() => {
                 if (!node.graph) { el._bzRO?.disconnect(); el._bzRO = null; return; }
+                if (document.fullscreenElement === el) return;
                 const w = el.clientWidth;
                 if (w > 0 && w === el._bzROLastW) return;
                 el._bzROLastW = w;
@@ -1167,7 +1291,7 @@ app.registerExtension({
                 // 宽度观察者先断：节点已从图里摘掉，再回调 fitHeight 会去碰没有 graph 的节点
                 if (w?.element?._bzRO) { w.element._bzRO.disconnect(); w.element._bzRO = null; }
                 const v = w?.element?.querySelector("video");
-                if (v) { v.pause(); v.removeAttribute("src"); v.load(); }
+                if (v) { v._bzResetSeek?.(); v.pause(); v.removeAttribute("src"); v.load(); }
                 const im = w?.element?.querySelector("img.bz-still");
                 if (im) im.removeAttribute("src");
             } catch (_) {}
@@ -1507,6 +1631,7 @@ app.registerExtension({
 
             if (!widget) {
                 const container = document.createElement("div");
+                container.className = "bz-video-preview";
                 container.style = "position:relative; display:flex; flex-direction:column; background:transparent; overflow:hidden; width:100%; border-radius:0 0 8px 8px; border:1px solid #333; box-sizing:border-box;";
                 // hideOnZoom 必须显式关掉：官方 DOM 控件默认 true，画布缩小到低画质档
                 // （LOD 阈值以下）时官方层会把整个 DOM 控件隐藏（GraphView 里
@@ -1530,6 +1655,7 @@ app.registerExtension({
                 // 只绑 video 就会出现「点画面没反应，先点播放按钮才行」。
                 const 画面点击 = (e) => {
                     e.preventDefault(); e.stopPropagation();
+                    if (video._bzFinishSeekThenPlay?.()) return;
                     if (!video.getAttribute("src")) {
                         // 解码缓冲已被空闲释放：装回再播（海报期间点画面 = 播放意图）
                         bzEnsureVideoSrc(video, () => video.play().catch(() => {}));
@@ -1557,7 +1683,8 @@ app.registerExtension({
                 video._bzPlayBtn = playBtn;
 
                 const seek = document.createElement("input");
-                seek.type = "range"; seek.min = 0; seek.max = 100; seek.value = 0;
+                seek.type = "range"; seek.min = 0; seek.max = 100; seek.step = "any"; seek.value = 0;
+                seek.setAttribute("aria-label", "视频播放位置");
                 seek.style = "flex:1; cursor:pointer; height:4px; accent-color:#666; background:#333; border-radius:2px; appearance:none; outline:none; min-width:0; margin:0;";
 
                 const timeText = document.createElement("span");
@@ -1568,7 +1695,12 @@ app.registerExtension({
                 muteBtn.innerText = "🔇";
                 muteBtn.style = "background:none; border:none; cursor:pointer; font-size:18px; padding:0; display:flex; align-items:center; flex-shrink:0;";
 
-                video.onplay = () => { bzCancelRelease(video); bzShowFrame(video, true); playBtn.innerText = "⏸️"; };
+                video.onplay = () => {
+                    video._bzResetSeek?.();
+                    bzCancelRelease(video);
+                    bzShowFrame(video, true);
+                    playBtn.innerText = "⏸️";
+                };
                 video.onpause = () => {
                     playBtn.innerText = "▶️";
                     if (video._bzReleased || video._bzScrubbing || window.VideoSyncController?.enabled) return;
@@ -1577,86 +1709,12 @@ app.registerExtension({
 
                 playBtn.onclick = (e) => {
                     e.stopPropagation();
+                    if (video._bzFinishSeekThenPlay?.()) return;
                     if (!video.getAttribute("src")) { bzEnsureVideoSrc(video, () => video.play().catch(() => {})); return; }
                     video.paused ? video.play() : video.pause();
                 };
 
-                video.ontimeupdate = () => {
-                    if (video.duration) {
-                        const per = (video.currentTime / video.duration) * 100;
-                        seek.value = per;
-                        const m = Math.floor(video.currentTime / 60);
-                        const s = Math.floor(video.currentTime % 60);
-                        timeText.innerText = `${m}:${s < 10 ? '0' : ''}${s}`;
-                        seek.style.background = `linear-gradient(to right, #777 ${per}%, #333 ${per}%)`;
-                    }
-                };
-
-                const 目标帧号 = () => {
-                    const info = bzFrameInfo(node);
-                    const total = info?.frames || Math.round((video.duration || 0) * (info?.fps || 24));
-                    return Math.max(0, Math.round((Number(seek.value) / 100) * total));
-                };
-                /* 拖动 = 原生 seek（20261119）：按下装回片源，拖动期间浏览器硬件解码跟手，
-                   松手截帧做海报、交还缓冲。旧实现每动一下鼠标发一个后端取帧请求，
-                   3K 片每帧 0.4s，请求堆积让画面永远落后滑块几秒。
-                   同步预览开着时走老路：只动海报不碰 currentTime，不乱同步帧号轴。 */
-                seek.addEventListener("pointerdown", () => {
-                    if (window.VideoSyncController?.enabled) return;
-                    video._bzScrubbing = true;
-                    bzCancelRelease(video);
-                    if (!video.paused) video.pause();   // onpause 见拖动标记不会收缓冲
-                    if (!video.getAttribute("src")) {
-                        bzEnsureVideoSrc(video, () => {
-                            // 松手早于元数据到达：别用装回的视频盖掉已取好的帧
-                            if (!video._bzScrubbing) { bzReleaseVideoBuffer(video); return; }
-                            // 等元数据期间拖动可能又移了：落最新位置，不是释放时的旧位置
-                            if (video._bzScrubT != null && video.duration) {
-                                try { video.currentTime = video._bzScrubT; } catch (_) {}
-                            }
-                        });
-                    }
-                });
-                seek.oninput = (e) => {
-                    e.stopPropagation();
-                    if (window.VideoSyncController?.enabled) {
-                        const t = 目标帧号() / (bzFrameInfo(node)?.fps || 24);
-                        if (video._bzReleased) video._bzReleased.t = t;
-                        bzFetchFrame(node, video, 目标帧号(), "fast");
-                        return;
-                    }
-                    if (video.getAttribute("src") && video.readyState >= 1 && video.duration) {
-                        video._bzScrubT = (seek.value / 100) * video.duration;
-                        bzCancelRelease(video);
-                        bzShowFrame(video, true);
-                        video.currentTime = video._bzScrubT;
-                        return;
-                    }
-                    // 元数据还没到（刚装回）：后端快帧先顶着，到了由原生接管
-                    const t = 目标帧号() / (bzFrameInfo(node)?.fps || 24);
-                    video._bzScrubT = t;
-                    if (video._bzReleased) video._bzReleased.t = t;   // 点播放从拖到的位置续
-                    bzFetchFrame(node, video, 目标帧号(), "fast");
-                };
-                seek.onchange = (e) => {
-                    e.stopPropagation();
-                    video._bzScrubbing = false;
-                    if (window.VideoSyncController?.enabled) {
-                        bzFetchFrame(node, video, 目标帧号(), "full");
-                        return;
-                    }
-                    if (video.getAttribute("src") && video.readyState >= 1) {
-                        // 画面已是原尺寸帧：等最后一次 seek 落地再截帧做海报、交还缓冲
-                        let done = false;
-                        const finish = () => { if (done) return; done = true; bzReleaseVideoBuffer(video); };
-                        if (video.seeking) {
-                            video.addEventListener("seeked", finish, { once: true });
-                            setTimeout(finish, 1200);   // seeked 丢失（片源异常）也要按时交还，不留常驻
-                        } else finish();
-                        return;
-                    }
-                    bzFetchFrame(node, video, 目标帧号(), "full");   // 原生没接管时松手换原尺寸帧
-                };
+                bzInstallPreviewSeek(node, video, seek, timeText);
 
                 muteBtn.onclick = (e) => {
                     e.stopPropagation();
@@ -2027,7 +2085,33 @@ app.registerExtension({
                     applyVideoOnlyMode(node, !node._bz_video_only);
                 };
 
-                bar.append(playBtn, seek, timeText, muteBtn, cmpBtn, tuneBtn);
+                const fullscreenBtn = document.createElement("button");
+                fullscreenBtn.type = "button";
+                fullscreenBtn.className = "bz-preview-fullscreen";
+                fullscreenBtn.hidden = !document.fullscreenEnabled;
+                const syncFullscreenButton = () => {
+                    const fullscreen = document.fullscreenElement === container;
+                    const label = fullscreen ? "退出全屏" : "全屏观看";
+                    fullscreenBtn.textContent = fullscreen ? "×" : "⛶";
+                    fullscreenBtn.title = label;
+                    fullscreenBtn.setAttribute("aria-label", label);
+                };
+                syncFullscreenButton();
+                container.addEventListener("fullscreenchange", syncFullscreenButton);
+                fullscreenBtn.onclick = async (e) => {
+                    e.stopPropagation();
+                    try {
+                        if (document.fullscreenElement === container) await document.exitFullscreen();
+                        else await container.requestFullscreen();
+                    } catch {
+                        app.extensionManager?.toast?.add?.({
+                            severity: "warn", summary: "全屏切换失败",
+                            detail: "浏览器未能切换预览窗口的全屏状态。", life: 4000,
+                        });
+                    }
+                };
+
+                bar.append(playBtn, seek, timeText, muteBtn, cmpBtn, tuneBtn, fullscreenBtn);
                 container.append(video, bar, foldBtn);
 
                 // 预览区刚诞生：节点还没为它留位置，重排一次让它长到能装下画面。
@@ -2067,6 +2151,7 @@ app.registerExtension({
                 if (v && data.src_path) v._bzMaster = data.src_path;
             }
             if (isImage) {
+                v?._bzResetSeek?.();
                 if (!img) {
                     img = document.createElement("img");
                     img.className = "bz-still";

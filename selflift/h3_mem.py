@@ -16,10 +16,17 @@
 
 头分组会让每一层注意力被 optimized_attention 调用 n 次（n = 分组数），
 这一点对任何按"调用次数"记账的上层补丁都成立，需要它们自行折算。
+
+· 分头组 QKV 投影（minimax_grouped_proj，默认关）
+    头分组开启时可选：不再先算整头 QKV，而是按头组直接切片常驻量化权重
+    投影→norm/RoPE→注意力→写回，全程不产生整头 QKV 中间量。
+    只切打包数据与逐行参数，绝不整块反量化；不能安全切片的层自动回退整层原路。
 """
 
+import dataclasses
 import logging
 import types
+from contextvars import ContextVar
 
 import torch
 
@@ -28,8 +35,13 @@ import comfy.ops
 import comfy.quant_ops
 from comfy.ldm.modules.attention import optimized_attention
 from comfy.ldm.minimax.model import _mod_scale_shift, _mod_gate
+from comfy.patcher_extension import WrappersMP
+from comfy.quant_ops import QuantizedTensor
 
 log = logging.getLogger("BanzhangSelfLift")
+
+_GP_KEY = "banzhang_h3_grouped_proj"
+_gp_task = ContextVar(_GP_KEY, default=None)
 
 
 def _make_mlp_chunked_forward(num_chunks, seq_threshold):
@@ -50,6 +62,105 @@ def _make_mlp_chunked_forward(num_chunks, seq_threshold):
     return chunked_mlp_forward
 
 
+def _row_slice(t, a, b):
+    """按输出行切常驻量化权重：只切打包数据与逐行参数，绝不整块反量化。
+
+    W6A8 快速内核要求行区间 16 对齐（起点与行数都是 16 的倍数），
+    违反会算错值甚至 CUDA 地址崩溃；头维 128 的分组边界天然满足。
+    """
+    if a % 16 != 0 or (b - a) % 16 != 0:
+        raise ValueError(f"行区间 [{a}:{b}] 不满足 16 对齐")
+    p = t._params
+    corr = p.correction[:, a:b] if p.correction is not None else None
+    np = dataclasses.replace(p, scale=p.scale[a:b], s_channel=p.s_channel[a:b],
+                             correction=corr, orig_shape=(b - a, p.orig_shape[1]))
+    return QuantizedTensor(t._qdata[a:b], t._layout_cls, np)
+
+
+def _grouped_proj_out(self, x, s, device, dtype, rope_freqs, n, attn_kw):
+    """分头组 QKV 投影：每组直接切片常驻量化权重投影→norm/RoPE→注意力→写回。
+
+    全程不产生整头 QKV 中间量；不能安全切片的层返回 None，由调用方走整层原路。
+    """
+    state = _gp_task.get()
+
+    def miss(reason):
+        if state is not None:
+            state["miss"][reason] = state["miss"].get(reason, 0) + 1
+        return None
+
+    qkv_mod = self.qkv_proj
+    if (mm.in_training or getattr(qkv_mod, "comfy_force_forward", False)
+            or getattr(qkv_mod, "_full_precision_mm", False) or self.head_dim % 16 != 0):
+        return miss("训练/全精度强制/头维非16对齐")
+    inner = self.heads * self.head_dim
+    with comfy.ops.CastBiasWeightContext(qkv_mod, x, offloadable=True,
+                                         compute_dtype=dtype, want_requant=True) as (w, b):
+        if not isinstance(w, QuantizedTensor):
+            # 静态 LoRA 反量化、预算档超预算流式搬运都会走到这里
+            return miss("权重非驻留量化形态")
+        p = w._params
+        if (w._layout_cls != "AsymW4A8Int8Layout" or p.mma_packed
+                or getattr(p, "transposed", False)
+                or p.correction is not None or p.codebook is not None):
+            return miss("量化布局不可安全切片")
+        out = torch.empty((s, inner), dtype=dtype, device=device)
+        qw = kw = None
+        rot = 0
+        if rope_freqs is not None:
+            qw = mm.cast_to(self.q_norm.weight, device=device)
+            kw = mm.cast_to(self.k_norm.weight, device=device)
+            rot = rope_freqs.shape[-3] * 2
+        hs = 0
+        for i in range(n):
+            size = self.heads // n + (1 if i < self.heads % n else 0)
+            he = hs + size
+            r0, r1 = hs * self.head_dim, he * self.head_dim
+            comfy.ops.run_every_op()
+            q = _row_slice(w, r0, r1).linear_input_act(x, None if b is None else b[r0:r1])
+            k = _row_slice(w, inner + r0, inner + r1).linear_input_act(
+                x, None if b is None else b[inner + r0:inner + r1])
+            v = _row_slice(w, 2 * inner + r0, 2 * inner + r1).linear_input_act(
+                x, None if b is None else b[2 * inner + r0:2 * inner + r1])
+            if q is NotImplemented or k is NotImplemented or v is NotImplemented:
+                return miss("量化内核拒绝分片")
+            v = v.view(s, size, self.head_dim)
+            if rope_freqs is not None:
+                q = q.view(1, s, size, self.head_dim)
+                k = k.view(1, s, size, self.head_dim)
+                comfy.quant_ops.ck.rms_rope_split_half_(
+                    q, k, rope_freqs, qw, kw, epsilon=self.q_norm.eps, rot_dim=rot)
+                q, k = q[0], k[0]
+            else:
+                q = self.q_norm(q.view(s, size, self.head_dim))
+                k = self.k_norm(k.view(s, size, self.head_dim))
+            q = q.transpose(0, 1).unsqueeze(0)
+            k = k.transpose(0, 1).unsqueeze(0)
+            v = v.transpose(0, 1).unsqueeze(0)
+            o = optimized_attention(q, k, v, size, **attn_kw)
+            out[:, r0:r1] = o.squeeze(0)
+            del q, k, v, o
+            hs = he
+        if state is not None:
+            state["hit"] += 1
+        return out
+
+
+def _gp_outer(executor, *a, **kw):
+    """采样范围统计：结束时汇报分组投影生效/回退的调用数。"""
+    state = {"hit": 0, "miss": {}}
+    token = _gp_task.set(state)
+    try:
+        return executor(*a, **kw)
+    finally:
+        _gp_task.reset(token)
+        if state["hit"] or state["miss"]:
+            misses = sum(state["miss"].values())
+            detail = "，".join(f"{r}×{c}" for r, c in state["miss"].items())
+            log.info("[班长·H3显存] 分组投影本次采样：%d 次调用生效，%d 次整层回退%s",
+                     state["hit"], misses, f"（{detail}）" if detail else "")
+
+
 def _attn_lowmem_forward(self, x, rope_freqs=None, transformer_options={}):
     """低显存版 Attention.forward。
 
@@ -62,6 +173,16 @@ def _attn_lowmem_forward(self, x, rope_freqs=None, transformer_options={}):
     s = x.shape[0]
     device = x.device
     dtype = x.dtype
+    n = min(transformer_options.get("minimax_head_chunks", 1), self.heads) if isinstance(transformer_options, dict) else 1
+    attn_kw = {"mask": None, "skip_reshape": True, "transformer_options": transformer_options}
+    pref_attn = getattr(self, "comfy_attention", None)
+    if pref_attn is not None:
+        attn_kw["preferred_attention"] = pref_attn
+    if n > 1 and isinstance(transformer_options, dict) and transformer_options.get("minimax_grouped_proj"):
+        out = _grouped_proj_out(self, x, s, device, dtype, rope_freqs, n, attn_kw)
+        if out is not None:
+            del x
+            return self.out_proj(out)
     qkv = self.qkv_proj(x)
     del x
     q, k, v = qkv.split(self.heads * self.head_dim, dim=-1)
@@ -86,11 +207,6 @@ def _attn_lowmem_forward(self, x, rope_freqs=None, transformer_options={}):
     q = q.transpose(0, 1).unsqueeze(0)
     k = k.transpose(0, 1).unsqueeze(0)
     v = v.transpose(0, 1).unsqueeze(0)
-    n = min(transformer_options.get("minimax_head_chunks", 1), self.heads) if isinstance(transformer_options, dict) else 1
-    attn_kw = {"mask": None, "skip_reshape": True, "transformer_options": transformer_options}
-    pref_attn = getattr(self, "comfy_attention", None)
-    if pref_attn is not None:
-        attn_kw["preferred_attention"] = pref_attn
     if n <= 1:
         out = optimized_attention(q, k, v, self.heads, **attn_kw).squeeze(0)
     else:
@@ -137,12 +253,14 @@ def _blocks_of(patcher):
     return blocks if blocks else None
 
 
-def apply(patcher, ff_chunks=1, ff_seq_threshold=4096, head_chunks=1):
+def apply(patcher, ff_chunks=1, ff_seq_threshold=4096, head_chunks=1, grouped_proj=False):
     """在同一个 ModelPatcher 上叠加显存补丁，返回同一个 patcher。"""
     blocks = _blocks_of(patcher)
     if blocks is None:
         log.warning("[班长·H3显存] 模型结构不像 MiniMax H3（取不到 diffusion_model.blocks），已跳过显存补丁")
         return patcher
+    if grouped_proj and head_chunks <= 1:
+        log.warning("[班长·H3显存] 分组投影需要「注意力头分组」≥2，本次未启用")
 
     # ---- 前馈分块 ----
     if ff_chunks > 1:
@@ -171,6 +289,12 @@ def apply(patcher, ff_chunks=1, ff_seq_threshold=4096, head_chunks=1):
         opts["minimax_head_chunks"] = group_count
         # 让 Sol-Attn 之类的组合逻辑走这条低显存路径
         opts["sol_take_forward"] = _attn_lowmem_forward
+        patcher.remove_wrappers_with_key(WrappersMP.OUTER_SAMPLE, _GP_KEY)
+        if grouped_proj:
+            opts["minimax_grouped_proj"] = True
+            patcher.add_wrapper_with_key(WrappersMP.OUTER_SAMPLE, _GP_KEY, _gp_outer)
+        else:
+            opts.pop("minimax_grouped_proj", None)
         patcher.model_options["transformer_options"] = opts
 
         composed = False

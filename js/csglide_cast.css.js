@@ -478,9 +478,12 @@ export const CSS = `
    原来删除版单开一整组（标题 + N-1 个按钮），重抽几次菜单就长一倍。 */
 .gcast-menu .gcast-take-row { display:flex; align-items:stretch; gap:3px; }
 .gcast-menu .gcast-take-row > button { flex:1 1 auto; }
-.gcast-menu .gcast-take-row > button.gcast-take-del { flex:0 0 auto; width:24px; padding:3px 0;
-  text-align:center; font-size:10px; color:var(--h3-dim); }
-.gcast-menu .gcast-take-row > button.gcast-take-del:hover { color:#e5534b; border-color:#e5534b; }
+/* 20261211：垃圾桶常显删除红（原来灰字只有悬停才红，用户报"不明显"）。 */
+.gcast-menu .gcast-take-row > button.gcast-take-del { flex:0 0 auto; width:28px; padding:3px 0;
+  text-align:center; font-size:11px; color:#e5534b; border-color:#7a3a35; }
+.gcast-menu .gcast-take-row > button.gcast-take-del:hover { color:#ff6b6b; border-color:#e5534b;
+  background:rgba(220,80,80,.18); }
+.gcast-menu .gcast-take-row > button.gcast-take-del:disabled { opacity:.45; }
 
 /* 历史旧工程菜单（轴头「🕘 历史」）---------------------------------- */
 .gcast-hist { width:272px; }

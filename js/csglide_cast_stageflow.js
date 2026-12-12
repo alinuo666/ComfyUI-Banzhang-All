@@ -9,6 +9,7 @@ import { el } from "./csglide_ui_kit.js";
 import { installStageFlow, enabledStages, stageArchiveSlot } from "./bz_stage_flow.js";
 
 const instances = new Set();
+const latestPushVideo = new WeakMap();
 let graphHooked = false;
 function hookGraph() {
   if (graphHooked) return;
@@ -51,6 +52,8 @@ export function installStageFlowUI(ui) {
   let running = false, submitting = false, switching = false, pollTimer = 0, destroyed = false, currentPromptId = "";
   const prompts = new Set();
   const finished = new Set();
+  const pushPreviews = new Map();
+  let polling = false;
   ui.node.bzStageBusy = () => submitting || switching || prompts.size > 0 || !!ui.run || !!ui._bzRunPreparing || !!ui._bzDeliveryPreparing;
   // 已入队的单次任务不占用提交按钮；阶段切换与批跑仍用完整 busy 保护。
   const submissionBusy = () => submitting || switching || !!ui.run || !!ui._bzRunPreparing || !!ui._bzDeliveryPreparing;
@@ -251,20 +254,48 @@ export function installStageFlowUI(ui) {
 
   function repaintControls() { paintRunBtn(); ui.paintRenderRow?.(); }
   ui.stageFlowUpdateControls = repaintControls;
+  function refreshPushPreviews(id, entry) {
+    const pending = pushPreviews.get(id);
+    if (!pending) return;
+    pushPreviews.delete(id);
+    const { graph, name, targets } = pending;
+    if (app.graph !== graph || ui.castName() !== name
+      || graph.getNodeById(ui.node.id) !== ui.node) return;
+    for (const [outputId, output] of Object.entries(entry.outputs || {})) {
+      const nodeId = String(entry.meta?.[outputId]?.display_node || outputId);
+      const node = targets.get(nodeId);
+      const media = output?.painter_output?.[0];
+      if (!node || !media?.filename || (media.bz_name && media.bz_name !== name)
+        || graph.getNodeById(nodeId) !== node || latestPushVideo.get(node) !== pending.token) continue;
+      const cached = node.properties?.painter_output_cache;
+      if (cached && ["filename", "subfolder", "type", "abs_path", "src_path"]
+        .every((key) => cached[key] === media[key])) continue;
+      try {
+        node.onExecuted?.(output);
+      } catch (err) {
+        console.warn("[导演台] 整片视频预览回填失败：", nodeId, err);
+      }
+    }
+  }
   function pollPrompts() {
-    if (destroyed || !prompts.size || pollTimer) return;
+    if (destroyed || (!prompts.size && !pushPreviews.size) || pollTimer || polling) return;
     pollTimer = setTimeout(async () => {
       pollTimer = 0;
+      polling = true;
       let completed = false;
-      for (const id of [...prompts]) {
+      const noHistory = new Set();
+      for (const id of new Set([...prompts, ...pushPreviews.keys()])) {
         try {
           const res = await api.fetchApi("/history/" + encodeURIComponent(id));
           const history = res.ok ? await res.json() : null;
           if (destroyed) return;
-          if (history && history[id]) { prompts.delete(id); completed = true; }
+          if (history?.[id]) {
+            if (prompts.delete(id)) completed = true;
+            refreshPushPreviews(id, history[id]);
+          } else if (history) noHistory.add(id);
         } catch (_) { /* 网络暂不可用，下一次继续 */ }
       }
-      if (prompts.size) {
+      if (prompts.size || pushPreviews.size) {
         try {
           const res = await api.fetchApi("/queue");
           const queue = res.ok ? await res.json() : null;
@@ -275,23 +306,36 @@ export function installStageFlowUI(ui) {
             for (const id of [...prompts]) {
               if (!present.has(id)) { prompts.delete(id); completed = true; }
             }
+            // 完工通知可能先到，历史和队列容许短暂同时找不到同一个任务。
+            for (const [id, pending] of pushPreviews) {
+              if (present.has(id)) pending.missing = 0;
+              else if (noHistory.has(id) && ++pending.missing >= 3) pushPreviews.delete(id);
+            }
           }
         } catch (_) { /* 队列不可用时不猜任务状态 */ }
       }
+      polling = false;
       running = prompts.has(currentPromptId);
       if (completed) { ui.node.bzRunningNodeId = null; void refreshFiles(); }
       repaintControls();
       pollPrompts();
     }, 2000);
   }
-  ui.stageFlowQueued = (id) => {
+  ui.stageFlowQueued = (id, preview) => {
     id = String(id);
-    if (finished.delete(id)) { void refreshFiles(); return; }
-    prompts.add(id); running = id === currentPromptId;
+    if (preview?.targets.size) {
+      const pending = { ...preview, missing: 0, token: Symbol() };
+      pushPreviews.set(id, pending);
+      for (const node of pending.targets.values()) latestPushVideo.set(node, pending.token);
+    }
+    if (finished.delete(id)) void refreshFiles();
+    else prompts.add(id);
+    running = prompts.has(currentPromptId);
     pollPrompts(); repaintControls();
   };
   ui.stageFlowForget = (id) => {
     prompts.delete(String(id));
+    pushPreviews.delete(String(id));
     running = prompts.has(currentPromptId);
     if (!running) ui.node.bzRunningNodeId = null;
     repaintControls();
@@ -345,6 +389,7 @@ export function installStageFlowUI(ui) {
     if (d.type === "run_collected" || d.type === "film" || d.type === "stage" || d.type === "clip_updated") {
       void refreshFiles();
     }
+    if (d.type === "run_collected") requestAutoPush();
   };
   api.addEventListener("executing", onExecuting);
   api.addEventListener("execution_start", onRunStart);
@@ -352,6 +397,35 @@ export function installStageFlowUI(ui) {
   api.addEventListener("execution_error", onRunEnd);
   api.addEventListener("execution_interrupted", onRunEnd);
   api.addEventListener("bz.chain.event", onChainEvent);
+
+  /* ---- 连线即开关：运行后自动推送整片（20261212 用户拍板）----
+     「整片」口手接了下游 → 分段收片落盘（run_collected，晚于 execution_success，
+     此时新段已进档案）后自动复用「推送整片」子图，合并节点收到含最新段的整片；
+     没接线只认手动按钮，面板不加新开关。批跑等全部段收完再推一次；下游静音 /
+     还接着渲染链时由 pushFilm 的 auto 模式安静跳过，不弹提示条。 */
+  let autoPushTimer = 0;
+  function wholePortWired() {
+    const slot = (ui.node.outputs || []).find((o) => {
+      const nm = (o.name || "").toLowerCase().replace(/[\s_]+/g, "");
+      return nm === "整片" || nm === "wholefilm";
+    });
+    return !!(slot && slot.links && slot.links.length);
+  }
+  function tryAutoPush() {
+    autoPushTimer = 0;
+    if (destroyed || !wholePortWired()) return;
+    if (ui.run || ui._bzRunPreparing || ui._bzDeliveryPreparing
+        || submitting || switching || prompts.size) {
+      autoPushTimer = setTimeout(tryAutoPush, 2000);   // 批跑未结束：等最后一段收完
+      return;
+    }
+    void ui.pushFilm?.(null, { auto: true });
+  }
+  function requestAutoPush() {
+    if (!wholePortWired()) return;
+    clearTimeout(autoPushTimer);
+    autoPushTimer = setTimeout(tryAutoPush, 1200);
+  }
 
   const inst = { schedule };
   instances.add(inst);
@@ -380,11 +454,13 @@ export function installStageFlowUI(ui) {
   ui.stageFlowDestroy = () => {
     destroyed = true;
     clearTimeout(pollTimer);
+    pushPreviews.clear();
     clearInterval(groupTimer);
     delete ui.node.bzStageBusy;
     delete ui.node.bzOnGroupToggle;
     instances.delete(inst);
     clearTimeout(timer);
+    clearTimeout(autoPushTimer);
     api.removeEventListener("executing", onExecuting);
     api.removeEventListener("execution_start", onRunStart);
     api.removeEventListener("execution_success", onRunEnd);

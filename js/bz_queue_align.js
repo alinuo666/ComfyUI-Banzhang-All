@@ -40,6 +40,61 @@ import { enabledStages, disabledPostGroups } from "./bz_stage_flow.js";
 import { flushSegWrites } from "./bz_seg.js";
 
 const CAST = "CSGlideCastCS";
+const TELA_ENGINE = "BanZhang_H3TelaEngine";
+const TELA_RENDER = "BanZhang_H3TelaRender";
+
+function connectedTela(workflow, director) {
+  const graph = workflow?.output || {};
+  const link = director && graph[String(director.id)]?.inputs?.tela_engine;
+  if (!Array.isArray(link) || link[1] !== 0) return null;
+  const id = String(link[0]);
+  const spec = graph[id];
+  return spec?.class_type === TELA_ENGINE && spec.inputs?.enabled === true ? [id, spec] : null;
+}
+
+function removeTelaConfig(workflow) {
+  const entries = Object.entries(workflow?.output || {});
+  if (!entries.some(([, n]) => n?.class_type === TELA_ENGINE || n?.inputs?.tela_engine)) return;
+  workflow.output = Object.fromEntries(entries.flatMap(([id, spec]) => {
+    if (spec?.class_type === TELA_ENGINE) return [];
+    if (spec?.class_type !== CAST || !spec.inputs?.tela_engine) return [[id, spec]];
+    const { tela_engine, ...inputs } = spec.inputs;
+    return [[id, { ...spec, inputs }]];
+  }));
+}
+
+function telaSubmission(workflow, id, config) {
+  const graph = workflow.output;
+  const casts = Object.entries(graph).filter(([, spec]) => spec?.class_type === CAST);
+  if (casts.length !== 1) throw new Error("Tela 三采要求当前工作流只有一个导演台");
+  const [castId, cast] = casts[0];
+  const { h3_data, h3_override, prompt_text, refs, first_frame, last_frame } = cast.inputs || {};
+  if (typeof h3_data !== "string") {
+    throw new Error("Tela 三采需要导演台的段落数据");
+  }
+  const wired = Object.fromEntries(Object.entries({ h3_override, prompt_text, refs, first_frame, last_frame })
+    .filter(([, value]) => value != null));
+  const output = {};
+  const visit = (link) => {
+    if (!Array.isArray(link) || link.length !== 2 || !graph[String(link[0])]) return;
+    const key = String(link[0]);
+    if (Object.hasOwn(output, key)) return;
+    const source = graph[key];
+    output[key] = source;
+    Object.values(source.inputs || {}).forEach(visit);
+  };
+  Object.values(wired).forEach(visit);
+  if (Object.hasOwn(output, castId) || Object.hasOwn(output, id)) {
+    throw new Error("Tela 的输入不能依赖导演台或 Tela 自身的采样输出");
+  }
+  // 保留冻结段身份供任务回执读取，唯一执行目标是 Tela 节点。
+  output[castId] = { class_type: CAST, inputs: { h3_data } };
+  output[id] = { class_type: TELA_RENDER, inputs: {
+    ...config.inputs, director: h3_data, ...wired,
+  } };
+  return { ...workflow, output };
+}
+
 const queueAlignKey = Symbol.for("banzhang.queueAlign.installed");
 
 /** 画布上的导演台节点（面板状态挂在 node.h3ui.st 上，与「全部渲染」同一份）。 */
@@ -330,6 +385,8 @@ function install() {
       throw new Error("正在准备整片推送或导出，请稍后再提交当前段");
     }
     const batchPrompt = projectStore.takeBatchPrompt(workflow);
+    const filmSecond = batchPrompt ? workflow.bz_film_second : null;
+    if (filmSecond) delete workflow.bz_film_second;
     const preparing = hasCastIn(workflow) && !!castNodeOf()?.h3ui?._bzRunPreparing;
     if ((preparing || projectStore.isGloballyRendering()) && !batchPrompt && hasCastIn(workflow)) {
       throw new Error("导演台正在运行全部分段，请等本轮结束后再提交当前段");
@@ -345,23 +402,30 @@ function install() {
       && (rest[0].partialExecutionTargets || rest[0].queueNodeIds) || null;
     const isExplicit = !!(explicit && (!Array.isArray(explicit) || explicit.length));
     const director = hasCastIn(workflow) && castNodeOf();
+    const tela = !isExplicit ? connectedTela(workflow, director) : null;
+    if (!tela) removeTelaConfig(workflow);
+    if (tela && batchPrompt) throw new Error("Tela 首版请使用导演台的「运行当前段」");
     const detection = director?.bzStageDetected;
     const planGroup = detection?.mode === "group";
     const planExplicit = planGroup && Array.isArray(explicit) && explicit.length > 0;
     const graphSnapshot = planGroup ? captureExecutionGraph(app.graph, detection) : null;
-    const groupEnabled = planGroup ? enabledStages(director).map((stage) => stage.id) : [];
-    const groupDisabledPosts = planGroup ? disabledPostGroups(director).map((group) => group.id) : [];
+    if (filmSecond && !planGroup) throw new Error("整片二采需要导演台的二采阶段组");
+    const groupEnabled = !planGroup ? [] : filmSecond
+      ? (workflow.bz_stage_override || []).map(String) : enabledStages(director).map((stage) => stage.id);
+    const groupDisabledPosts = !planGroup ? [] : filmSecond
+      ? (detection.observers || []).map((group) => group.id)
+      : disabledPostGroups(director).map((group) => group.id);
     if (isExplicit) {
       console.log("[班长·局部执行] 目标=" + (Array.isArray(explicit) ? explicit.join(",") : "?")
         + (planExplicit ? "：保留显式目标，按拓扑改接媒体输入" : "：按画布直接提交"));
     }
-    if ((!isExplicit || planExplicit) && detection?.errors?.length) {
+    if (!tela && (!isExplicit || planExplicit) && detection?.errors?.length) {
       throw new Error("阶段拓扑有错误：" + detection.errors.join("；"));
     }
-    if (planGroup && !groupEnabled.length) {
+    if (!tela && planGroup && !groupEnabled.length) {
       throw new Error("请至少启用一个阶段后再运行");
     }
-    if (planGroup && !isExplicit && workflow?.output) {
+    if (!tela && planGroup && !isExplicit && workflow?.output) {
       const enabledSet = new Set(groupEnabled.map(String));
       const deadStages = (detection.stages || []).filter((s) =>
         enabledSet.has(String(s.id))
@@ -450,6 +514,15 @@ function install() {
     } catch (e) {
       console.warn("[班长] 提交前对齐失败，已按原样提交：", e);
     }
+    if (tela) {
+      const [id, config] = tela;
+      if (!config.inputs?.model || config.inputs.model === "关闭") {
+        throw new Error("请在 Tela 三采引擎节点选择一采模型");
+      }
+      const submission = telaSubmission(workflow, id, config);
+      rest[0] = { ...(rest[0] || {}), partialExecutionTargets: [id] };
+      return tracked(number, submission, ...rest);
+    }
     /* 阶段编排（20261117 方案甲 P2c/P3）——
        刻意放在 isGloballyRendering 放行**之前**：单跑与「全部渲染」批跑的每一段
        都经过这里，两条路径同一口径。按运行模式下拉（ui.runMode）+ 时间轴当前阶段
@@ -467,7 +540,7 @@ function install() {
         let unifiedPosts = false;
         if (groupDetected && groupDetected.mode === "group") {
           const stageOverride = Array.isArray(workflow.bz_stage_override) && workflow.bz_stage_override.length
-            ? workflow.bz_stage_override.map(String)
+            ? workflow.bz_stage_override.map((id) => groupDetected.stages.find((stage) => String(stage.id) === String(id))?.id ?? id)
             : null;
           if (stageOverride) delete workflow.bz_stage_override;
           const enabled = stageOverride || groupEnabled;
@@ -480,13 +553,13 @@ function install() {
               const h3d = JSON.parse((de.inputs && de.inputs.h3_data) || "{}");
               const onSet = new Set(enabled);
               const allSt = groupDetected.stages || [];
-              const onVideos = allSt.filter((s) => s.kind === "video" && onSet.has(String(s.id)));
+              const onVideos = allSt.filter((s) => s.kind === "video" && onSet.has(s.id));
               const selId = cnode.properties?.bzStageFlow?.sel;
               const arc = onVideos.find((s) => s.id === selId) || onVideos[onVideos.length - 1];
               h3d.stage_flow = {
                 stages: allSt.map((s) => ({
                   kind: s.kind,
-                  enabled: onSet.has(String(s.id)),
+                  enabled: onSet.has(s.id),
                   members: s.members || [],
                   archive: !!arc && s.id === arc.id,
                 })),
@@ -502,7 +575,10 @@ function install() {
           const requested = planExplicit ? explicit.map(String) : null;
           const firstMembers = new Set((first?.members || []).map(String));
           const secondMembers = new Set((second?.members || []).map(String));
-          const reusesFirst = !batchPrompt && first && second && enabled.includes(second.id)
+          if (filmSecond && (!first || !second || enabled.length !== 1 || enabled[0] !== second.id)) {
+            throw new Error("整片二采的阶段拓扑已变化，请重新开始");
+          }
+          const reusesFirst = (!batchPrompt || filmSecond) && first && second && enabled.includes(second.id)
             && (!requested || !requested.some((id) => firstMembers.has(id)) && requested.some((id) => secondMembers.has(id)));
           let firstTake = null;
           let reusedFaceMembers = [];
@@ -552,7 +628,18 @@ function install() {
               firstTake = probe.take;
               data.resume_first_take = firstTake;
               const faceIds = (faceGroup?.members || []).map(String);
-              if (faceIds.length && !requested?.some((id) => faceIds.includes(id))) {
+              if (filmSecond) {
+                const faceSources = snapshot.edges.filter((edge) => edge.type === "LATENT"
+                  && snapshot.nodes[edge.from]?.class_type === "BanZhang_FaceFixStudio");
+                reusedFaces = [...new Set(faceSources.map((edge) => edge.from))];
+                reusedFaceMembers = reusedFaces;
+                if (filmSecond.id) {
+                  if (filmSecond.take !== firstTake || !probe.facefix_batches?.[filmSecond.id]) {
+                    throw new Error("当前段选中的一采版本与整片修脸批次不一致，或修脸档缺失");
+                  }
+                  data.resume_face_batch = filmSecond.id;
+                }
+              } else if (faceIds.length && !requested?.some((id) => faceIds.includes(id))) {
                 const batches = Object.entries(probe.facefix_batches || {})
                   .filter(([, record]) => data.facefix_settings && record?.settings === data.facefix_settings);
                 const last = batches.sort((a, b) => b[1].at - a[1].at)[0]?.[0];

@@ -90,7 +90,7 @@ def rewrite_max_length(value):
 
 
 def rewrite_prompt(clip, prompt, system_prompt, max_length, log, images=None,
-                   temperature=0.7):
+                   temperature=0.7, seed=0):
     """用接入的 clip 自己做提示词改写，返回改写后的文本。
 
     走的是官方 TextGenerate 那条路（clip.tokenize → clip.generate → clip.decode），
@@ -116,7 +116,7 @@ def rewrite_prompt(clip, prompt, system_prompt, max_length, log, images=None,
                                system_prompt=system_prompt or "")
         ids = clip.generate(tokens, do_sample=True, max_length=max_length or 512,
                             temperature=temperature, top_k=64, top_p=0.95, min_p=0.05,
-                            repetition_penalty=1.05, seed=0)
+                            repetition_penalty=1.05, seed=seed)
         text = clip.decode(ids).strip()
         if not text:
             log("【改写】模型没有输出内容，沿用原文")

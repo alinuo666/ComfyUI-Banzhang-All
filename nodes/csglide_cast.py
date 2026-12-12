@@ -2632,6 +2632,7 @@ class CSGlideCast:
                 # 外接 h3_data（AI 制片中枢 P1）：接线即整体替换面板配置 JSON，
                 # # 断线即恢复面板。供无头编排器逐段注入画布/片长/承接/工程身份。
                 "h3_override": ("STRING", {"forceInput": True}),
+                "tela_engine": ("BZ_TELA_CONFIG", {"tooltip": "接 Tela 三采引擎的「引擎配置」。"}),
             },
             # 只用来判断「这个 CLIP 本轮后面还有没有人要用」——
             # 见 _clip_has_other_user。不渲染控件，不影响既有工作流。
@@ -4378,7 +4379,7 @@ class CSGlideCast:
 
     def build(self, clip, vae, h3_data, audio_vae=None, first_frame=None, last_frame=None,
               refs=None, prompt_text=None, h3_override=None, model=None,
-              prompt=None, unique_id=None):
+              prompt=None, unique_id=None, tela_engine=None):
         try:
             # 段身份 Ticket：从本次 hidden.prompt 确定性编译，只记录不阻断。
             # 存档节点会用同一份 prompt 独立算出同一张 Ticket 并按它认段；

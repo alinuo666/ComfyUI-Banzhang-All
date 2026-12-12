@@ -17,12 +17,21 @@ import { hasRef, relFromEvent } from "./bz_media_ref.js";
 import { el, MAX_SLOTS, fileKind, pickFile, viewURL, THUMB_SIZE } from "./csglide_rack_core.js";
 import { aliasInput, setAutoAlias } from "./csglide_rack_alias.js";
 
+const previewSession = Math.random().toString(36).slice(2);
+let previewRevision = 0;
+
 export function installImages(ui) {
   const imgGrid = el("div", "gcast-grid img");
   /* 与面板 refWrap 同构：图片九格收进带边框的 gcast-imgbox 盒 */
   const imgBox = el("div", "gcast-imgbox");
   imgBox.append(el("div", "gcast-label", "参考图片"), imgGrid);
   let dragImageIndex = null;
+  const previewVersions = new Map();
+
+  function previewURL(file, size, version) {
+    const url = viewURL(file, size);
+    return version ? url + "&v=" + version : url;
+  }
 
   ui.imgGrid = imgGrid;
   ui.imgBox = imgBox;
@@ -50,7 +59,7 @@ export function installImages(ui) {
     while (prefetchActive < PREFETCH_MAX && prefetchQueue.length) {
       const f = prefetchQueue.shift();
       let url;
-      try { url = viewURL(f, THUMB_SIZE); } catch (_) { continue; }
+      try { url = previewURL(f, THUMB_SIZE, previewVersions.get(f)); } catch (_) { continue; }
       prefetchActive++;
       const im = new Image();
       const done = () => {
@@ -101,10 +110,9 @@ export function installImages(ui) {
     ui.clearSlot(slot);
     slot.file = ref;
     setAutoAlias(slot, ref);            // 文件名主干即别名，剧本里直接写它
-    /* 显示层根因修复（20261112）：同名替换后路径与槽位对象都没变，卡片缓存
-       会误判「没变」而复用旧 <img>，浏览器不回源、服务端 ETag 够不着，面板
-       停在旧图。放图后强制作废这一格卡片，让它重建回源拿新内容。 */
-    imgCardCache.delete(index);
+    /* Chromium 会在同页面内按 URL 复用图片，重建 <img> 也可能不发请求。
+       按素材路径更新预览地址，同架引用该文件的卡片一起读新图。 */
+    previewVersions.set(ref, previewSession + "-" + (++previewRevision));
     renderImages(); ui.commit();
     /* 诊断：放图要能当场看出「进了哪一段的第几格」。三段摆完若仍然串台，
        靠这一行就能分清是"根本没放进去"还是"放进了错的段"（20261012）。 */
@@ -187,12 +195,12 @@ export function installImages(ui) {
   /* 图片卡 keyed 增量（20261012 方案C）：旧实现每次 renderImages 都
      replaceChildren + 给所有 <img> 重设 src，同段内任何一次小操作（改别名、
      单次落图、外部刷新）都会让全部缩略图重新解码，是媒体架卡顿/闪烁主因。
-     现在按「段身份 + 槽号 + 文件」复用卡片：file 没变一个 DOM 都不碰，
+     现在按「段身份 + 槽号 + 文件 + 预览版本」复用卡片：
      <img> 不重设 src、别名输入框编辑状态不丢；段切换（cur 变）整池作废。 */
-  const imgCardCache = new Map();   // i -> { file, card }
+  const imgCardCache = new Map();
   let imgCacheCur = null;
 
-  function buildCard(i, slot, arr) {
+  function buildCard(i, slot, arr, version) {
       const card = el("div", "gcast-slot" + (slot.file ? " filled" : ""));
       /* 槽号挂在卡片上给「被本段文案引用没引用」的亮/灰走（csglide_rack_refs.js 的
          paintGrid）：它遍历 DOM 的孩子，必须能问出这一张是第几格。不按 DOM
@@ -212,7 +220,7 @@ export function installImages(ui) {
         const img = el("img");
         /* 真实地址放 data-src，**不直接给 src** —— 由 observeThumb 在进视口时
            才装载、离开视口时卸掉。理由见 observeThumb。 */
-        img.dataset.src = viewURL(slot.file, THUMB_SIZE);
+        img.dataset.src = previewURL(slot.file, THUMB_SIZE, version);
         img.decoding = "async";    /* 解码不卡主线程 */
         img.draggable = false;      /* 保留卡片自身的拖拽换位 */
         /* 两级兜底：① 缩略图出不来（PIL 打不开这种格式）→ 退回原图再试一次；
@@ -223,7 +231,7 @@ export function installImages(ui) {
         img.onerror = () => {
           if (!fellBack) {
             fellBack = true;
-            img.dataset.src = viewURL(slot.file);
+            img.dataset.src = previewURL(slot.file, undefined, version);
             img.src = img.dataset.src;
             return;
           }
@@ -413,6 +421,7 @@ export function installImages(ui) {
     const freshImgs = [];
     arr.forEach((slot, i) => {
       const file = slot.file || "";
+      const version = previewVersions.get(file);
       let hit = imgCardCache.get(i);
       /* 除「段身份变了整池作废」外，再校验 slot 对象身份。存在「cur 不变、
          st.slots 被 load(revive) 整体换成新数组/新对象」的路径（复制段后的事件
@@ -420,9 +429,9 @@ export function installImages(ui) {
          对象、真实 st.slots 与落库纹丝不动，而「＋ 添加」走最新数组，表现为
          「只能增不能删」。slot 引用真变了就重建，引用没变仍复用（性能不退）。 */
       let isNew = false;
-      if (!hit || hit.file !== file || hit.slot !== slot) {
+      if (!hit || hit.file !== file || hit.slot !== slot || hit.version !== version) {
         if (hit && hit.card.parentNode) { unwatchThumb(hit.card); hit.card.remove(); }
-        hit = { file, slot, card: buildCard(i, slot, arr) };
+        hit = { file, slot, version, card: buildCard(i, slot, arr, version) };
         imgCardCache.set(i, hit);
         isNew = true;
       }

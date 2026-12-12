@@ -1173,6 +1173,14 @@ try:
 except Exception as e:
     print(f"⚠️ [班长全家桶] 工作流全景总控台节点加载失败: {e}")
 
+# 图像和视频缩放
+try:
+    from .nodes import banzhang_media_resize
+    NODE_CLASS_MAPPINGS.update(banzhang_media_resize.NODE_CLASS_MAPPINGS)
+    NODE_DISPLAY_NAME_MAPPINGS.update(banzhang_media_resize.NODE_DISPLAY_NAME_MAPPINGS)
+except Exception as e:
+    print(f"⚠️ [班长全家桶] 图像视频缩放节点加载失败: {e}")
+
 print("=" * 60)
 print("🚀 所有节点已准备就绪！开始创作吧！")
 print("=" * 60)
@@ -1180,6 +1188,10 @@ print("=" * 60)
 # ==============================================================================
 # 导出声明
 # ==============================================================================
+from .nodes import banzhang_h3_tela
+NODE_CLASS_MAPPINGS.update(banzhang_h3_tela.NODE_CLASS_MAPPINGS)
+NODE_DISPLAY_NAME_MAPPINGS.update(banzhang_h3_tela.NODE_DISPLAY_NAME_MAPPINGS)
+
 __all__ = [
     'NODE_CLASS_MAPPINGS',
     'NODE_DISPLAY_NAME_MAPPINGS',

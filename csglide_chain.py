@@ -2717,13 +2717,19 @@ def collect_run(name, cid, prompt_id):
 
     # 组模式（提交图 h3_data.stage_flow 带阶段名单）：本次跑出来几采就收几采，
     # 收完自动切到最后出片的那采；旧无组工作流保持单轨（只收当前选中阶段），零回归。
-    group_mode = False
-    for _spec in _history_graph(entry).values():
+    tela_nodes = {str(nid) for nid, spec in graph.items()
+                  if (spec or {}).get("class_type") == "BanZhang_H3TelaRender"}
+    tela_run = bool(tela_nodes) and all(v["node"] in tela_nodes for v in videos)
+    group_mode = tela_run
+    stage_flow_doc = None
+    for _spec in (() if tela_run else _history_graph(entry).values()):
         if isinstance(_spec, dict) and _spec.get("class_type") == "CSGlideCastCS":
             try:
                 _hd = json.loads((_spec.get("inputs") or {}).get("h3_data") or "{}")
                 _sf = _hd.get("stage_flow") or {}
                 group_mode = bool(isinstance(_sf, dict) and _sf.get("stages"))
+                if group_mode:
+                    stage_flow_doc = _sf
             except Exception:
                 group_mode = False
             break
@@ -2745,8 +2751,29 @@ def collect_run(name, cid, prompt_id):
     present = {}
     for v in segs:
         present.setdefault(str(_decl(v).get("bz_stage") or "s1"), []).append(v)
+
+    def _in_archive_video(nid):
+        for g in (stage_flow_doc or {}).get("stages") or []:
+            if (isinstance(g, dict) and g.get("kind") == "video"
+                    and g.get("enabled") and g.get("archive")
+                    and str(nid) in {str(m) for m in (g.get("members") or [])}):
+                return True
+        return False
+
     for st, lst in present.items():
         if len(lst) > 1:
+            # 方案甲X「视频阶段共用三采档」与真三采 latent 阶段同跑时，三采合并
+            # 与超分合并会合法地同时自报 s3，不是接错线。按拓扑裁决：archive:true
+            # 的启用 video 组是下游，s3 档归它；latent 三采照常出片但不登记。
+            # （20261211 事故：整单拒收 → take 无成片登记 → 单跑超分回退读旧片。）
+            winners = [v for v in lst if _in_archive_video(v.get("node"))]
+            if group_mode and len(lst) == 2 and len(winners) == 1:
+                kept = winners[0]
+                other = lst[0] if lst[1] is kept else lst[1]
+                print("[H3 档案] 阶段「%s」latent 三采与视频超分并存：收视频分支 #%s，"
+                      "#%s 照常出片但不登记" % (st, kept.get("node"), other.get("node")))
+                present[st] = [kept]
+                continue
             raise ValueError(
                 "有多个视频合并节点都声明为这一段「%s」阶段的分段片：#%s 与 #%s —— 只保留一个"
                 % (st, lst[0].get("node"), lst[1].get("node")))
@@ -2779,10 +2806,18 @@ def collect_run(name, cid, prompt_id):
     from .core.csglide_ticket import prompt_fingerprint
     take = _take_for_fingerprint(meta, prompt_fingerprint(graph), any(
         (s or {}).get("class_type") == "BanZhang_H3VAEDecodeFast" for s in graph.values()))
-    is_current_take = take == max(1, int(meta.get("current_take") or 1))
+    if tela_run:
+        stage_count = (graph.get(str(segment["node"]), {}).get("inputs") or {}).get("stage_count", 3)
+        if type(stage_count) is not int or not 1 <= stage_count <= 3:
+            raise ValueError("Tela 出片范围无效，无法收片。")
+        if stage_order != ["s1", "s2", "s3"][:stage_count]:
+            raise ValueError("Tela 成片与本次出片范围不一致，无法收为新版本。")
+        from .banzhang_h3mc_archive import _take_for_run
+        take, _ = _take_for_run(name, cid, prompt_id, meta)
+    is_current_take = tela_run or take == max(1, int(meta.get("current_take") or 1))
     # 20261111：按选中阶段校验对应的那份 cont（s1 仍是旧主档文件名）。
-    cont_path = clip_cont(name, cid, take, stage)
-    if not os.path.isfile(cont_path):
+    cont_path = "" if tela_run else clip_cont(name, cid, take, stage)
+    if not tela_run and not os.path.isfile(cont_path):
         if stage == "s3":
             # 视频超分三采（RelayVSR 等）不产 latent 存档，永远没有 .s3.cont；
             # 无论是否组模式，续拍真值都在上游潜空间采，认最近一采已在盘的续拍档。
@@ -2850,6 +2885,12 @@ def collect_run(name, cid, prompt_id):
             rec[key] = meta[key]
     take_params[str(take)] = rec
     patch_collect = {"take_params": take_params}
+    if tela_run:
+        rec["engine"] = "tela"
+        patch_collect.update({
+            "current_take": take,
+            "takes": sorted({take, *[int(t) for t in (meta.get("takes") or []) if str(t).isdigit()]}),
+        })
     if is_current_take:
         patch_collect["pending"] = None
     update_clip(name, cid, patch_collect)
@@ -2918,15 +2959,18 @@ def collect_run(name, cid, prompt_id):
                     {"prompt_id": prompt_id, "take": take,
                      "source_node": segment.get("node"),
                      "path": dest, "status": run_status}, "backend")
+    # 收片落盘广播：前端「整片口接了线＝运行后自动推送整片」只认这条信号
+    # （clip_updated 太泛，面板落库也发；幂等短路的重复收片走不到这里）。
+    ws_broadcast("run_collected", name, cid, prompt_id=prompt_id, take=take)
     schedule_prewarm(name)
     receipt = {
         "prompt_id": prompt_id,
         "cid": cid,
         "take": take,
         "latent_path": os.path.relpath(
-            latent_path, folder_paths.get_output_directory()).replace(os.sep, "/"),
+            latent_path, folder_paths.get_output_directory()).replace(os.sep, "/") if latent_path else "",
         "cont_path": os.path.relpath(
-            cont_path, folder_paths.get_output_directory()).replace(os.sep, "/"),
+            cont_path, folder_paths.get_output_directory()).replace(os.sep, "/") if cont_path else "",
         "segment_film": segment_brief,
         "whole_film": whole_brief,
         "status": run_status,
@@ -3209,7 +3253,7 @@ def film_summary(name):
         # 20261012 起 bz_store 一次拉取拿全，不必再单查 /current。
         "current": info.get("current"),
         # 时间轴直接吃 film_summary，阶段跟着一起给，面板不用再单查一次。
-        "stage": current_stage(name),
+        "stage": _stage,
         "missing": [r["id"] for r in rows if not r["playable"]],
         # 段落 json 读不出来的段（被手动删了 / 写坏了）。面板要报，不然用户
         # 只会看到"第 3 段不见了"，而不知道是档案坏了。
@@ -3311,43 +3355,13 @@ _FILM_JOBS_LOCK = threading.Lock()
 _FILM_JOB_TTL = 600.0
 
 
-def _strip_audio_file(path):
-    """导出成片去掉音轨：只复制视频流，不重编码、零画质损失。
-
-    拼接有「整片重编码 / 流复制 / PyAV 逐帧」三条路径，逐条改拼接函数必漏；
-    去音轨是产物属性，统一在导出任务的收口处做一次。"""
-    import subprocess
-    if not os.path.isfile(path):
-        return {"ok": False, "message": "成片文件不存在，没法去掉音轨"}
-    jp = _join_panel()
-    exe = getattr(jp, "_ffmpeg_exe", lambda: None)() if jp else None
-    if not exe:
-        return {"ok": False, "message": "找不到 ffmpeg，没法去掉音轨"}
-    tmp = path + ".noaudio.part.mp4"
-    try:
-        cmd = [exe, "-y", "-hide_banner", "-loglevel", "error",
-               "-i", path, "-map", "0:v:0", "-c", "copy", "-an",
-               "-movflags", "+faststart", "-f", "mp4", tmp]
-        kwargs = {"creationflags": 0x08000000} if os.name == "nt" else {}
-        subprocess.run(cmd, check=True, timeout=900, **kwargs)
-        _replace_retry(tmp, path)
-        return {"ok": True}
-    except Exception as exc:
-        try:
-            if os.path.isfile(tmp):
-                os.remove(tmp)
-        except OSError:
-            pass
-        return {"ok": False, "message": "去掉音轨失败：%s" % exc}
-
-
-def _start_export_job(name, at, no_audio=False):
+def _start_export_job(name, at, no_audio=False, timeline_audio=None):
     """返回 (job_id, 记录)。同一 (片名, 截止段) 正在跑时复用同一个 job。
 
     已完成的任务不复用：用户改过时间轴后再点导出，必须重新拼一次才拿得到
     最新画面。只去重「并发」，不去重「先后」。
     """
-    key = "%s|%s|%s" % (name, at or "", "mute" if no_audio else "audio")
+    key = (name, at, no_audio, json.dumps(timeline_audio, sort_keys=True))
     with _FILM_JOBS_LOCK:
         now = time.time()
         for jid in [k for k, v in _FILM_JOBS.items()
@@ -3369,17 +3383,8 @@ def _start_export_job(name, at, no_audio=False):
 
     def _run():
         try:
-            res = export_film(name, at, report=_report)
-            if res.get("ok") and no_audio:
-                _report("muting")
-                out_path = res.get("path") or ""
-                strip = (_strip_audio_file(out_path) if out_path else
-                         {"ok": False, "message": "导出结果没带成片路径"})
-                if not strip.get("ok"):
-                    res = dict(res, ok=False, blocker="strip_audio_failed",
-                               message=strip.get("message") or "去掉音轨失败")
-                else:
-                    res = dict(res, audio=False, audio_seconds=0.0, drift=0.0)
+            res = export_film(name, at, report=_report, job=jid,
+                              no_audio=no_audio, timeline_audio=timeline_audio)
         except Exception as exc:
             res = {"ok": False, "message": str(exc)}
         with _FILM_JOBS_LOCK:
@@ -3624,12 +3629,68 @@ def _seg_cut(r):
     return max(0, skip), net
 
 
+def _seam_probe_frames(path, start, count):
+    """只保留接缝附近的低分辨率帧，按实际解码帧号比较。"""
+    import av
+
+    result = []
+    with av.open(path) as media:
+        stream = media.streams.video[0]
+        stream.thread_type = "AUTO"
+        for index, frame in enumerate(media.decode(stream)):
+            if index < start:
+                continue
+            result.append(frame.reformat(width=192, height=108, format="rgb24",
+                                         interpolation="AREA").to_ndarray())
+            if len(result) == count:
+                break
+    return result
+
+
+def _choose_export_seam(left, right, left_start, right_start, overlap):
+    """在同一时间的重叠区内，选择前后相邻帧差异最小的切点。"""
+    import numpy as np
+
+    try:
+        a = _seam_probe_frames(left, left_start - 1, overlap + 1)
+        b = _seam_probe_frames(right, right_start, overlap + 1)
+    except (OSError, ValueError, IndexError) as exc:
+        print("[H3 档案] 接缝画面读取失败，采用重叠开头：%s" % exc)
+        return 0
+    if min(len(a), len(b)) < overlap + 1:
+        return 0
+    return min(range(overlap + 1), key=lambda k: np.abs(a[k].astype(np.int16) - b[k]).mean())
+
+
+def _export_clip_windows(picks, choose_seams=False):
+    """输出画面取帧窗口及音频轴各段保有的时长。接缝归属只影响取哪段画面。"""
+    cuts = [list(_seg_cut(r)) for r in picks]
+    audio_lengths = [net for _, net in cuts]
+    for i, (left, right) in enumerate(zip(picks, picks[1:])):
+        tail = int(left["clip_to"]) - int(left["clip_from"]) - audio_lengths[i]
+        # 前面接缝可能已把一段头部留进画面，下一处只看右段未分配的承接头。
+        right_skip = cuts[i + 1][0]
+        overlap = min(tail, int(right.get("trim_frames") or 0), right_skip)
+        if overlap <= 0 or right.get("head_unlink"):
+            continue
+        left_skip, left_take = cuts[i]
+        left_take += tail - overlap
+        left_start = left_skip + left_take
+        offset = (_choose_export_seam(left["film"], right["film"], left_start,
+                                      right_skip - overlap, overlap) if choose_seams else 0)
+        cuts[i][1] = left_take + offset
+        cuts[i + 1][0] -= overlap - offset
+        cuts[i + 1][1] += overlap - offset
+        audio_lengths[i] += tail
+    return cuts, audio_lengths
+
+
 def export_film_plan(name, at=None):
     """「保存成片」动手前的那张清单：拼到哪儿为止 + 哪些段进不了片子。
 
     字段刻意与 export_plan 同构 —— 前端一套 askExport / exportNotes 两处共用。
-    frames / seconds 是**净长口径**（扣掉各段头部承接重叠），与时间轴总长一致，
-    不是各段文件长度之和。
+    frames / seconds 取实际导出窗口的净长。双向承接保留一份重叠画面，
+    截止段以外的画面不参与拼接。
     """
     fs = film_summary(name)
     rows = fs["clips"]
@@ -3686,8 +3747,8 @@ def export_film_plan(name, at=None):
     film_mute_warning = ""
     if mute_stale:
         film_mute_warning = (
-            "时间轴上有音轨被静音，第 %s 段的成片还是静音前那一版 —— "
-            "导出拼的是已渲染的 mp4，抽不掉混进去的音轨，请重跑这几段再导出。"
+            "第 %s 段的视频原声可能保留了静音前混入的声音。"
+            "关闭视频原声可直接导出当前音频轴，或重跑这些段以更新原声。"
             % "、".join(str(x) for x in mute_stale))
     common = {
         "name": name,
@@ -3721,15 +3782,15 @@ def export_film_plan(name, at=None):
                             % "、".join(str(r["index"]) for r in missing))
 
     last = picks[-1]
-    frames = int(last["clip_to"])          # 净长 = 最后一段的 clip_to
+    cuts, _audio_lengths = _export_clip_windows(picks)
+    frames = sum(net for _, net in cuts)
     out_file = "%s_成片.mp4" % _safe_file_part(name)
     # 帧数不够的段要点名：本段在成片里应有的位置（skip+net）超出了这条片子
     # 的实际长度 —— 说明这条片子不是"到这一段为止的整条"（比如接的是一段
     # 外来的源片，或重抽后长度变了）。裁出来的一截位置不对，拼进去就是重播
     # 或跳戏。不说的话用户只会觉得"成片怎么老重播"。
     short = []
-    for r in picks:
-        skip, net = _seg_cut(r)
+    for r, (skip, net) in zip(picks, cuts):
         ff = int(r.get("film_frames") or 0)
         if ff and skip + net > ff:
             short.append({"index": r["index"], "name": r["name"],
@@ -3955,6 +4016,9 @@ def _join_film(jobs, picks, plan, out_fps, report=None):
                   % ("确认是空片" if got == 0 else "读不出来",
                      "0" if got == 0 else "未知", want))
             return None
+        if plan.get("exact_frames") and got != want:
+            print("[H3 档案] 流复制写出 %d/%d 帧，退回逐帧重编码" % (got, want))
+            return None
         a_secs = float(res.get("audio_seconds") or 0.0)
         v_secs = float(res.get("video_seconds") or 0.0)
         _replace_retry(tmp2, plan["path"])
@@ -3984,11 +4048,91 @@ def _join_film(jobs, picks, plan, out_fps, report=None):
                 pass
 
 
-def export_film(name, at=None, *, report=None):
+def _archived_export_tracks(name):
+    from .core.banzhang_audio_cut import is_track_muted
+
+    conn = store._connect(store.chain_dir(name), create=False)
+    if conn is None:
+        return []
+    tracks = store._meta_get(conn, "bzsa.tracks", []) or []
+    layout = store._meta_get(conn, "bzsa.layout", {}) or {}
+    return [
+        {"file": track["文件"], "blocks": {
+            cid: layout.get(str(i), {}).get(cid, {})
+            for cid in (block["段"] for block in track.get("块", []) if block.get("段"))
+            if not is_track_muted(track.get("静音"), cid)
+        }}
+        for i, track in enumerate(tracks, 1) if track.get("文件")
+    ]
+
+
+def _prune_export_downloads(directory):
+    cutoff = time.time() - 3600
+    for old in os.listdir(directory):
+        if old.endswith(".dl.mp4"):
+            path = os.path.join(directory, old)
+            try:
+                if os.path.getmtime(path) < cutoff:
+                    os.remove(path)
+            except OSError:
+                pass
+
+
+def _finish_export_job(name, job, plan, picks, cuts, audio_lengths, size, timeline_fps, out_fps,
+                       no_audio, timeline_audio, report):
+    import tempfile
+    from .core.banzhang_audio_cut import compose_export_track, mux_export_track
+
+    final = plan["path"]
+    tracks = _archived_export_tracks(name) if timeline_audio is None else timeline_audio
+    windows = [(r["id"], int(r["clip_from"]), int(r["clip_from"]) + length)
+               for r, length in zip(picks, audio_lengths)]
+    parent = os.path.dirname(final)
+    _prune_export_downloads(parent)
+    with tempfile.TemporaryDirectory(prefix="export_", dir=parent) as directory:
+        music = compose_export_track(tracks, windows, timeline_fps, out_fps, directory)
+        video = os.path.join(directory, "video.mp4")
+        data = _export_film_video(dict(plan, path=video), picks, size, out_fps, report,
+                                  cuts=cuts, no_audio=no_audio, allow_missing_audio=bool(music))
+        if not data.get("ok"):
+            return data
+        if music or (no_audio and data["audio"]):
+            if report:
+                report("mixing")
+            candidate = os.path.join(directory, "film.mp4")
+            mux_export_track(video, music, candidate, data["seconds"],
+                             keep_original=bool(data["audio"] and not no_audio))
+            import av
+            with av.open(candidate) as output:
+                stream = next(iter(output.streams.audio), None)
+                if bool(stream) != bool(music):
+                    raise RuntimeError("成片音轨与导出设置不一致")
+                duration = float(stream.duration * stream.time_base) if stream and stream.duration else 0.0
+            data.update(audio=bool(stream), audio_seconds=round(duration, 3),
+                        drift=round(abs(data["seconds"] - duration), 3) if stream else 0.0,
+                        encode={**data["encode"], "audio": "AAC 256k" if music else "无音轨"})
+        else:
+            candidate = video
+        # 下载固定到本次任务。并发导出可更新档案副本，之前的下载仍取原结果。
+        snap = final + ".%s.dl.mp4" % job
+        try:
+            try:
+                os.link(candidate, snap)
+            except OSError:
+                shutil.copyfile(candidate, snap)
+            with _FILM_EXPORT_LOCK:
+                _replace_retry(candidate, final)
+        except OSError:
+            if os.path.isfile(snap):
+                os.remove(snap)
+            raise
+    return dict(data, path=final, timeline_audio=bool(music))
+
+
+def export_film(name, at=None, *, report=None, job=None, no_audio=False, timeline_audio=None):
     """把时间轴上所有段拼成一条完整成片，写进档案目录，覆盖旧的那份。
 
-    拼接口径与时间轴一致：第 k（k>0）段视频开头 trim 帧是上一段末尾的重绘
-    （承接重叠），拼接时把它裁掉（第一段 trim=0 不裁）；音轨按同样的秒数裁。
+    双向承接的重叠画面按接缝分配到两段，音频轴按连续的成片时钟取样。
     画面、声音都要重编码 —— trim 落点几乎不可能是关键帧，流复制会花屏。
     先写 .part 临时文件、拼完再改名：中途失败不会留下半条片子冒充成片。
     """
@@ -3996,9 +4140,7 @@ def export_film(name, at=None, *, report=None):
     if not plan.get("ok"):
         return plan
     try:
-        import numpy as np
         import av
-        from fractions import Fraction
     except Exception as e:      # pragma: no cover
         return {"ok": False, "blocker": "no_av",
                 "message": "拼接需要 PyAV（ComfyUI 自带），当前环境读不到：%s" % e}
@@ -4037,9 +4179,10 @@ def export_film(name, at=None, *, report=None):
     # —— 又是一条音画错开的片子。动手之前先把话说清楚，别让用户在播放器里
     # 自己去发现声音对不上嘴。film_frames 是档案里记的实测帧数（film_summary
     # 会现探一次并写回），拿它当依据不必再解一遍。
+    cuts, audio_lengths = _export_clip_windows(picks, choose_seams=True)
+    plan = dict(plan, frames=sum(audio_lengths), exact_frames=True)
     short = []
-    for r in picks:
-        skip, net = _seg_cut(r)
+    for r, (skip, net) in zip(picks, cuts):
         ff = int(r.get("film_frames") or 0)
         if ff and skip + net > ff:
             short.append("第%d段只有%d帧、要%d帧" % (r["index"], ff, skip + net))
@@ -4048,13 +4191,26 @@ def export_film(name, at=None, *, report=None):
                 "message": "有段的成片帧数不够（%s）—— 重跑这几段再保存，"
                            "缺帧拼出来音画会错开。" % "、".join(short)}
 
+    size = dims[0][:2]
+    if job:
+        return _finish_export_job(name, job, plan, picks, cuts, audio_lengths,
+                                  size, float(fs.get("fps") or out_fps),
+                                  out_fps, no_audio, timeline_audio, report)
+    return _export_film_video(plan, picks, size, out_fps, report, cuts=cuts)
+
+
+def _export_film_video(plan, picks, size, out_fps, report, *, cuts=None, no_audio=False,
+                       allow_missing_audio=False):
+    import av
+    import numpy as np
+    from fractions import Fraction
+
     # 拼接口径：先试「整片一次重编码 + 接缝平滑」——与监视器完全同一条路径；
     # 不行再退「各段播放版 + 流复制」（零重编码，但单帧突变会原样保留）；两条
     # 都不成才落到下面 PyAV 逐帧重编码。
-    jobs = []
-    for r in picks:
-        skip, net = _seg_cut(r)
-        jobs.append((r["film"], out_fps, skip, net))
+    if cuts is None:
+        cuts = [_seg_cut(r) for r in picks]
+    jobs = [(r["film"], out_fps, skip, net) for r, (skip, net) in zip(picks, cuts)]
     # 写盘只能串行：归档模块每生成一个播放版都会顺带触发一次整片导出，并发是
     # 常态。临时名也必须本次独有（见 _tmp_out）—— 两次 ffmpeg 同写一份临时
     # 文件时，先完成的把文件改名成成片、后一个的句柄跟着过去，把成片写坏。
@@ -4076,21 +4232,26 @@ def export_film(name, at=None, *, report=None):
     if report:
         report("preparing")
     full_audio = None
-    tracks = [_audio_track(r["film"]) for r in picks]
+    tracks = ([(None, 0)] * len(picks) if no_audio
+              else [_audio_track(r["film"]) for r in picks])
     wavs = [t[0] for t in tracks]
     rates = set(t[1] for t in tracks if t[0] is not None)
     if all(w is None for w in wavs):
         sr = 0
-    elif not all(w is not None for w in wavs) or len(rates) != 1:
+    elif len(rates) != 1 or (not allow_missing_audio and not all(w is not None for w in wavs)):
         return {"ok": False, "blocker": "audio_mismatch",
                 "message": "各段的音轨不一致（有的没声音 / 采样率不同）—— "
                            "把没声音的段重跑出来再保存。"}
     else:
         sr = rates.pop()
+        if allow_missing_audio:
+            channels = next(w.shape[1] for w in wavs if w is not None)
+            tracks = [(w if w is not None else np.empty((0, channels), dtype=np.int16), sr)
+                      for w in wavs]
 
     out_path = plan["path"]
     tmp_path = out_path + ".part"
-    W, H = dims[0][0], dims[0][1]
+    W, H = size
     want = int(plan["frames"])
     out = None
     with _FILM_EXPORT_LOCK:
@@ -4122,8 +4283,7 @@ def export_film(name, at=None, *, report=None):
             if report:
                 report("encoding")
             wrote = []        # 每段**实际**写出几帧 —— 音频按它取样本，见下
-            for r in picks:
-                skip, net = _seg_cut(r)
+            for r, (skip, net) in zip(picks, cuts):
                 n = 0
                 with av.open(r["film"]) as c:
                     s = c.streams.video[0]
@@ -4165,7 +4325,7 @@ def export_film(name, at=None, *, report=None):
                 pieces = []
                 fade = max(0, int(round(sr * 0.006)))
                 for i, ((wav, _sr), n) in enumerate(zip(tracks, wrote)):
-                    vskip, _net = _seg_cut(picks[i])
+                    vskip, _net = cuts[i]
                     start = int(round(vskip / out_fps * sr))
                     take = int(round(n / out_fps * sr))
                     piece = wav[start:start + take]
@@ -4211,6 +4371,11 @@ def export_film(name, at=None, *, report=None):
                         "message": "拼出来 0 帧：各段按时间轴净长裁切后没有剩余画面 —— "
                                    "多半是账面帧数比盘上成片长（该段还没跑够），"
                                    "请先补齐这一段再导出"}
+            if plan.get("exact_frames") and vframe != want:
+                os.remove(tmp_path)
+                return {"ok": False, "blocker": "frame_count_mismatch",
+                        "message": "成片应为 %d 帧，实际写出 %d 帧。请检查各段成片后重试。"
+                                   % (want, vframe)}
             os.replace(tmp_path, out_path)
         except Exception as e:
             if out is not None:
@@ -4341,6 +4506,92 @@ def preview_film(name, ensure=True):
                         or (got / fps if fps else 0.0),
                 signature=sig, cached=False, clips=len(rows),
                 audio_seconds=float(res.get("audio_seconds") or 0.0))
+
+
+_PUSH_FILM_LOCK = threading.Lock()
+
+
+def _push_film_spec(name, expected_clips, expected_stage):
+    """从同一份档案快照确定所有段、裁切范围和源文件版本。"""
+    fs = film_summary(name)
+    rows = fs["clips"]
+    if fs.get("broken"):
+        raise RuntimeError("工程有段落档案无法读取，请检查时间轴后再推送整片")
+    if not rows:
+        raise RuntimeError("时间轴上没有可推送的段")
+    stage = fs.get("stage")
+    if expected_stage and stage != expected_stage:
+        raise RuntimeError("成片阶段已切换，请刷新时间轴后再推送")
+    if expected_clips and len(rows) != expected_clips:
+        raise RuntimeError("时间轴段数已变化，请刷新后再推送整片")
+    sources, missing = [], []
+    for row in rows:
+        path = row.get("film")
+        try:
+            info = os.stat(path) if row["playable"] and path else None
+        except OSError:
+            info = None
+        if info is None or not info.st_size:
+            missing.append(str(row["index"]))
+            continue
+        skip, net = _seg_cut(row)
+        sources.append((row["id"], path, info.st_mtime_ns, info.st_size, skip, net))
+    if missing:
+        raise RuntimeError("第 %s 段没有可用成片，请在当前阶段补齐后再推送整片"
+                           % "、".join(missing))
+    return rows, (stage, float(fs.get("fps") or FRAME_FPS), sources)
+
+
+def prepare_push_film(name, expected_clips=0, expected_stage=""):
+    """产出随源版本固定的整片，排队任务不再读取监视器的预览缓存。"""
+    import av
+    import hashlib
+
+    rows, spec = _push_film_spec(name, expected_clips, expected_stage)
+    stage, fps, sources = spec
+    frames = sum(source[-1] for source in sources)
+    token = hashlib.sha256(json.dumps([name, spec], ensure_ascii=False).encode("utf-8")).hexdigest()
+    # 跟随 ComfyUI 临时目录的生命周期，旧版本留给已经排队的任务。
+    directory = os.path.join(folder_paths.get_temp_directory(), "banzhang_whole_film")
+    final = os.path.join(directory, "%s.mp4" % token)
+    result = {"ok": True, "name": name, "path": final, "frames": frames,
+              "clips": len(rows), "stage": stage, "seconds": frames / fps}
+    panel = _join_panel()
+    if panel is None:
+        raise RuntimeError("整片拼接组件未加载，请重启 ComfyUI 后重试")
+    with _PUSH_FILM_LOCK:
+        if os.path.isfile(final) and panel._count_frames(final) == frames:
+            return result
+        sizes = set()
+        for row, source in zip(rows, sources):
+            try:
+                with av.open(source[1]) as media:
+                    video = media.streams.video[0]
+                    sizes.add((video.width, video.height))
+            except (OSError, ValueError, IndexError) as exc:
+                raise RuntimeError("第 %s 段的成片读不出来，请补齐后再推送"
+                                   % row["index"]) from exc
+        if len(sizes) != 1:
+            raise RuntimeError("各段成片的画面尺寸不一致，请统一尺寸后再推送整片")
+        os.makedirs(directory, exist_ok=True)
+        temporary = _tmp_out(final)
+        try:
+            plan = {"path": temporary, "file": os.path.basename(final),
+                    "at_index": rows[-1]["index"], "frames": frames}
+            data = _export_film_video(plan, rows, sizes.pop(), fps, None, allow_missing_audio=True)
+            if not data.get("ok"):
+                raise RuntimeError(data.get("message") or "整片拼接失败")
+            actual = panel._count_frames(temporary)
+            if actual != frames:
+                raise RuntimeError("整片预期 %d 帧，实际读到 %s 帧，请检查各段成片后重试"
+                                   % (frames, actual if actual is not None else "未知"))
+            if _push_film_spec(name, expected_clips, expected_stage)[1] != spec:
+                raise RuntimeError("拼接期间段落或成片版本已变化，请重新推送")
+            _replace_retry(temporary, final)
+        finally:
+            if os.path.isfile(temporary):
+                os.remove(temporary)
+    return result
 
 
 # ---------------- 整片预览后台预热（20261011）----------------
@@ -5626,6 +5877,22 @@ try:
         res = await loop.run_in_executor(None, preview_film, name, ensure)
         return _json(res)
 
+    @PromptServer.instance.routes.post("/cglide/chain/push_film_source")
+    async def _route_push_film_source(request):
+        try:
+            body = await request.json()
+            name = str(body.get("name") or "").strip()
+            clips = int(body.get("clips") or 0)
+            stage = str(body.get("stage") or "")
+        except (AttributeError, TypeError, ValueError):
+            return _json({"ok": False, "message": "整片推送参数有误，请刷新导演台后重试"}, 400)
+        if not name or clips < 0:
+            return _json({"ok": False, "message": "当前工程或时间轴段数有误"}, 400)
+        try:
+            return _json(await _io(prepare_push_film, name, clips, stage))
+        except (OSError, RuntimeError) as exc:
+            return _json({"ok": False, "message": str(exc)})
+
     # GET /cglide/chain/prewarm 已于 20261119 删除：它与下面的 POST 同路径、
     # 逻辑完全等价（都是 schedule_prewarm + 同名去重），是全仓扫描查出的同路径
     # 双 method 冲突之一。按「一路径一 method」铁律清掉（根因见 _route_board_get
@@ -6298,7 +6565,17 @@ try:
             return _json({"error": "缺少片名：请求没带 name，已停止，不读写任何档案"}, 400)
         at = (body or {}).get("at") or None
         no_audio = bool((body or {}).get("no_audio"))
-        jid, rec = _start_export_job(name, at, no_audio)
+        timeline_audio = (body or {}).get("timeline_audio")
+        if timeline_audio is not None and (
+            not isinstance(timeline_audio, list) or any(
+                not isinstance(track, dict) or not isinstance(track.get("file"), str)
+                or not isinstance(track.get("blocks"), dict)
+                or any(not isinstance(block, dict) for block in track["blocks"].values())
+                for track in timeline_audio
+            )
+        ):
+            return _json({"error": "音频轴导出数据格式有误，请刷新导演台后重试"}, 400)
+        jid, rec = _start_export_job(name, at, no_audio, timeline_audio)
         return _json({"ok": True, "job": jid, "state": rec["state"]})
 
     @PromptServer.instance.routes.get("/cglide/chain/export_film_status")
@@ -6329,26 +6606,28 @@ try:
         if not name:
             return _json({"error": "缺少片名：请求没带 name，已停止，不读写任何档案"}, 400)
         path = os.path.join(chain_dir(name), "%s_成片.mp4" % _safe_file_part(name))
-        if not os.path.isfile(path):
+        job = request.query.get("job") or ""
+        if job:
+            with _FILM_JOBS_LOCK:
+                record = _FILM_JOBS.get(job)
+                result = (record or {}).get("result") or {}
+            if not result.get("ok") or result.get("path") != path:
+                return _json({"error": "这次导出还没完成或已过期，请重新导出"}, 404)
+            snap = path + ".%s.dl.mp4" % job
+            if not os.path.isfile(snap):
+                return _json({"error": "这次导出的下载副本已过期，请重新导出"}, 404)
+        elif not os.path.isfile(path):
             return _json({"error": "档案里还没有成片 —— 先保存一次"}, 404)
         # FileResponse 在 Windows 上全程握着源文件的读句柄 —— 用户下完再点一次
         # 导出，后端给它改名替换就被这个句柄挡住（WinError 32），界面报失败。
         # 所以吐一份快照：读端不碰档案里的原件，导出永远能覆盖它。
-        d = os.path.dirname(path)
-        for old in os.listdir(d):
-            if not old.endswith(".dl.mp4"):
-                continue
+        if not job:
+            _prune_export_downloads(os.path.dirname(path))
+            snap = path + ".%d-%s.dl.mp4" % (os.getpid(), uuid.uuid4().hex[:8])
             try:
-                f_old = os.path.join(d, old)
-                if time.time() - os.path.getmtime(f_old) > 3600:
-                    os.remove(f_old)
-            except OSError:
-                pass
-        snap = path + ".%d-%s.dl.mp4" % (os.getpid(), uuid.uuid4().hex[:8])
-        try:
-            shutil.copy2(path, snap)
-        except OSError as exc:
-            return _json({"error": "成片正被其他程序占用，读不出来：%s" % exc}, 503)
+                shutil.copy2(path, snap)
+            except OSError as exc:
+                return _json({"error": "成片正被其他程序占用，读不出来：%s" % exc}, 503)
         return web.FileResponse(snap, headers={
             "Content-Type": "video/mp4",
             # 中文片名走 filename*，否则浏览器存下来的文件名是一串问号

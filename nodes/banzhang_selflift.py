@@ -2731,14 +2731,18 @@ class BanZhang_H3MemoryOptimizer:
     """
 
     DESCRIPTION = (
-        "一站式 H3 显存优化 + SLA 注意力加速：爆显存往下调省显存档位，想提速直接选 SLA 加速档位。\n"
-        "· SLA 内置音频保护与稳速模式，总步数 ≤ 2（如 2 步二采精修）自动走完整算不伤画质。"
+        "高级版：给要细调参数的人用。新人请用「💾 H3 显存优化」（一个显存档位决定一切）。\n"
+        "一站式 H3 显存优化：显存吃紧时调省显存档位，想提速可选 Spark 或 SLA 档位。\n"
+        "· Spark 保留参考和音频保护，总步数 ≤ 2（如 2 步二采精修）走完整注意力。\n"
+        "· 预取诊断：开启后给原生权重预取通道体检＋实测每步耗时/显存峰值，选「关」零影响。\n"
+        "· 分组投影／预算驻留：显存极紧时的两个新开关，默认关，画面逐位不变。"
     )
 
 
     @classmethod
     def INPUT_TYPES(cls):
-        from .banzhang_sla_attention import SLA_PRESETS, SLA_PRESET_OFF
+        from .banzhang_sla_attention import H3_ACCEL_PRESETS, H3_ACCEL_TOOLTIP, SLA_PRESET_OFF
+        from ..core import h3_prefetch_policy as prefetch, h3_weight_stream as hws
         return {
             "required": {
                 "模型": ("MODEL", {
@@ -2790,16 +2794,48 @@ class BanZhang_H3MemoryOptimizer:
                                "如果别的方法（sage 等）已经占了注意力补丁，本节点会保留它的 forward，"
                                "只叠加显存释放部分。",
                 }),
-                "SLA加速档位": (list(SLA_PRESETS.keys()), {
+                "分组投影": (["关", "开"], {
+                    "default": "关",
+                    "tooltip": "分头组 QKV 投影（需要「注意力头分组」≥2）：\n"
+                               "不再先算整头 QKV，而是按头组直接切片常驻量化权重投影，\n"
+                               "全程不产生整头 QKV 中间张量，进一步压低注意力峰值显存。\n"
+                               "只切打包数据，绝不整块反量化；不能安全切片的层自动走整层原路，\n"
+                               "生效/回退层数在后台日志汇报。画面结果与不启用逐位一致。\n"
+                               "· 关（默认）：沿用先整头投影再分组的原路径\n"
+                               "· 开：显存非常吃紧（8G 级三采）时试",
+                }),
+                "SLA加速档位": (H3_ACCEL_PRESETS, {
                     "default": SLA_PRESET_OFF,
+                    "tooltip": H3_ACCEL_TOOLTIP,
+                }),
+                "预取诊断": (["关", hws.MODE_ESCORT, hws.MODE_CONTROL, hws.MODE_TRACE], {
+                    "default": "关",
                     "tooltip": (
-                        "内置 H3 SLA 注意力加速（声音已自动全程保护，稳速固定 top-k）：\n"
-                        "· 关闭（默认）：不启用稀疏加速\n"
-                        "· 稳画质 / 均衡推荐 / 极速：一采 3 步以上提速，≤2 步二采精修自动走完整算不伤画质\n"
-                        "· 全程狂飙：省 90%，2 步也强制加速（仅适合赶时间预览）"
+                        "给 H3 原生权重预取通道做体检＋实测（不搬权重、不改画面）：\n"
+                        "· 关（默认）：和以前完全一样，不出报表\n"
+                        "· 护航＋实测：保持预取开启，跑一轮后节点上显示每步耗时与显存峰值\n"
+                        "· 对照：静态加载：降级动态补丁器，观察整条加载路径差异\n"
+                        "· 护航＋搬运分解：后台显示前两次前向的 CUDA 耗时、权重拷贝和计算流等待"
                     ),
                 }),
+                "权重预取策略": (list(prefetch.MODES), {"tooltip": (
+                    "原生自动沿用 ComfyUI。小显存保底仅关闭提前加载。\n"
+                    "保留热块：显存有余量时，让一部分已经上传的权重跨步留在显存。\n"
+                    "低内存磁盘预读：使用 AIMDO 原生磁盘读取与锁页暂存。\n"
+                    "预算驻留（流式）：按「权重驻留预算」限制留在显存的权重量，\n"
+                    "超预算的块每次前向从主机搬运（与「保留热块」互斥，二选一）。"
+                )}),
+                "驻留上限_MiB": ("INT", {"default": 512, "min": 32, "max": 8192, "step": 32,
+                    "tooltip": "仅用于「保留热块」，限制跨步保留的权重页。"}),
+                "显存余量_MiB": ("INT", {"default": 1536, "min": 256, "max": 8192, "step": 32,
+                    "tooltip": "用于「保留热块」与「预算驻留」，预留空间供激活、工作区和其他进程使用。"}),
+                "权重驻留预算_MiB": ("INT", {"default": 8192, "min": 512, "max": 32768, "step": 256,
+                    "tooltip": "仅用于「预算驻留（流式）」：模型权重最多留在显存多少 MiB。\n"
+                               "加载后按预算压低 AIMDO 水位，超预算的块每次前向从主机搬运，\n"
+                               "采样结束/中断自动解除。与整卡峰值分开：还会扣掉「显存余量」。\n"
+                               "8G 卡可试 4096~5120，12G 卡可试 8192；越小越省显存、越慢。"}),
             },
+            "hidden": {"unique_id": "UNIQUE_ID"},
         }
 
     RETURN_TYPES = ("MODEL",)
@@ -2808,15 +2844,130 @@ class BanZhang_H3MemoryOptimizer:
 
     def apply(self, 模型, 省显存档位=_MEM_PRESET_OFF,
               前馈分块=None, 分块触发长度=None, 注意力头分组=None,
-              SLA加速档位=None):
+              SLA加速档位=None, 预取诊断=None, unique_id=None,
+              权重预取策略=None, 驻留上限_MiB=512, 显存余量_MiB=1536,
+              分组投影=None, 权重驻留预算_MiB=8192):
         from ..selflift import h3_mem
-        from .banzhang_sla_attention import SLA_PRESET_OFF, apply_sla_preset
+        from .banzhang_sla_attention import apply_h3_accel_preset
+        from ..core import h3_weight_stream as hws
+        from ..core import h3_prefetch_policy as prefetch
 
         前馈分块, 分块触发长度, 注意力头分组 = _resolve_mem_preset(
             省显存档位, 前馈分块, 分块触发长度, 注意力头分组)
-        out = h3_mem.apply(模型.clone(), 前馈分块, 分块触发长度, 注意力头分组)
-        if SLA加速档位 and SLA加速档位 != SLA_PRESET_OFF:
-            out = apply_sla_preset(out, SLA加速档位)
+        # 对照模式在 clone 时就降级为静态补丁器（预取关闭），其余模式与原先完全一致
+        control = 预取诊断 == hws.MODE_CONTROL
+        out = h3_mem.apply(模型.clone(disable_dynamic=control), 前馈分块, 分块触发长度, 注意力头分组,
+                           grouped_proj=(分组投影 == "开"))
+        out = apply_h3_accel_preset(out, SLA加速档位)
+        policy = 权重预取策略 or prefetch.NATIVE
+        if control and policy != prefetch.NATIVE:
+            raise ValueError("静态加载对照请将「权重预取策略」设为「原生自动」。")
+        if policy != prefetch.NATIVE or 预取诊断 == hws.MODE_TRACE:
+            prefetch.attach(out, policy, 预取诊断 == hws.MODE_TRACE, 驻留上限_MiB, 显存余量_MiB,
+                            budget_limit=权重驻留预算_MiB)
+        if 预取诊断 and 预取诊断 != "关":
+            report = hws.attach_report(out, 预取诊断, unique_id)
+            return {"ui": {"text": report}, "result": (out,)}
+        return (out,)
+
+
+# ============================================================
+# 💾 H3 显存优化（简单版）：一个显存档位决定整套配方
+# ============================================================
+# 配方 = (前馈分块, 注意力头分组, 分组投影, 权重驻留预算_MiB)；预算 0 = 原生预取。
+# 12G/8G 档是初始配方，真实显存效果以对应显卡实测为准。
+_VRAM_TIER_AUTO = "自动（推荐）"
+_VRAM_TIERS = {
+    "24G以上·提速优先": (1, 1, False, 0),
+    "16G·均衡":        (2, 4, False, 0),
+    "12G·省显存":      (4, 8, True, 8192),
+    "8G·极限省显存":   (8, 8, True, 4096),
+}
+
+
+def _resolve_vram_tier(档位, 模型):
+    """显存档位归一：手动档直接用；自动/无法识别的值按显卡总显存选档。"""
+    if 档位 in _VRAM_TIERS:
+        return 档位
+    try:
+        device = getattr(模型, "load_device", None) or comfy.model_management.get_torch_device()
+        total = comfy.model_management.get_total_memory(device)
+    except Exception:
+        total = 0
+    gib = total / 1024 ** 3
+    if gib >= 20:
+        picked = "24G以上·提速优先"
+    elif gib >= 14:
+        picked = "16G·均衡"
+    elif gib >= 10:
+        picked = "12G·省显存"
+    else:
+        picked = "8G·极限省显存"
+    if 档位 != _VRAM_TIER_AUTO:
+        log.warning("💾 H3 显存优化：「显存档位」收到无法识别的值 %r（多为老工作流控件错位），"
+                    "本次按显存自动选档。", 档位)
+    log.info("💾 H3 显存优化：检测到显存 %.1f GiB → 自动选「%s」", gib, picked)
+    return picked
+
+
+class BanZhang_H3MemoryOptimizerSimple:
+    """H3 显存优化简单版（MODEL → MODEL）：一个显存档位决定一切。
+
+    档位内部固化整套配方（前馈分块/头分组/分组投影/权重预算驻留），
+    新人不需要理解每个参数；要细调请用「💾 H3 显存优化·高级」。
+    """
+
+    DESCRIPTION = (
+        "新手友好的 H3 显存优化：只选显存档位，其余全自动。\n"
+        "· 自动（推荐）：按显卡显存选档。\n"
+        "· 各档都是无损或近无损的计算顺序优化；显存够就选 24G以上，最快。\n"
+        "· 想提速可选「Spark 均衡（推荐）」；要细调参数用本节点的「高级」版。"
+    )
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        from .banzhang_sla_attention import H3_ACCEL_PRESETS, H3_ACCEL_TOOLTIP, SLA_PRESET_OFF
+        return {
+            "required": {
+                "模型": ("MODEL", {
+                    "tooltip": "接 MiniMax H3 的 MODEL 线（串在采样器前面即可）。",
+                }),
+                "显存档位": ([_VRAM_TIER_AUTO] + list(_VRAM_TIERS.keys()), {
+                    "default": _VRAM_TIER_AUTO,
+                    "tooltip": "按显卡显存选，不知道选什么就选「自动」。\n"
+                               "· 24G以上：不省显存，最快\n"
+                               "· 16G：轻度分块，画面逐位不变\n"
+                               "· 12G：细分块＋分组投影＋权重预算 8G\n"
+                               "· 8G：最细分块＋权重预算 4G，超预算权重从内存流式搬运\n"
+                               "12G/8G 档为初始配方，实际效果以对应显卡实测为准。",
+                }),
+            },
+            "optional": {
+                "SLA加速档位": (H3_ACCEL_PRESETS, {
+                    "default": SLA_PRESET_OFF,
+                    "tooltip": H3_ACCEL_TOOLTIP,
+                }),
+            },
+        }
+
+    RETURN_TYPES = ("MODEL",)
+    FUNCTION = "apply"
+    CATEGORY = "👨‍🏫班长/MiniMax H3"
+
+    def apply(self, 模型, 显存档位=_VRAM_TIER_AUTO, SLA加速档位=None):
+        from ..selflift import h3_mem
+        from .banzhang_sla_attention import apply_h3_accel_preset
+        from ..core import h3_prefetch_policy as prefetch
+
+        tier = _resolve_vram_tier(显存档位, 模型)
+        ff, heads, grouped, budget = _VRAM_TIERS[tier]
+        log.info("💾 H3 显存优化：%s → 前馈分块 %d / 头分组 %d / 分组投影 %s / 权重预算 %s",
+                 tier, ff, heads, "开" if grouped else "关",
+                 f"{budget} MiB" if budget else "原生")
+        out = h3_mem.apply(模型.clone(), ff, 4096, heads, grouped_proj=grouped)
+        out = apply_h3_accel_preset(out, SLA加速档位)
+        if budget:
+            prefetch.attach(out, prefetch.BUDGET, False, 512, 1536, budget_limit=budget)
         return (out,)
 
 
@@ -2829,6 +2980,7 @@ NODE_CLASS_MAPPINGS = {
     "BanZhang_SelfLiftMultiStage": BanZhang_SelfLiftMultiStage,
     "BanZhang_SelfLiftSampler": BanZhang_SelfLiftSampler,
     "BanZhang_H3MemoryOptimizer": BanZhang_H3MemoryOptimizer,
+    "BanZhang_H3MemoryOptimizerSimple": BanZhang_H3MemoryOptimizerSimple,
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
@@ -2836,5 +2988,6 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "BanZhang_SelfLiftUpscale": "🎯 SelfLift 放大重绘（二合一）",
     "BanZhang_SelfLiftMultiStage": "🎯 SelfLift 多级渐进",
     "BanZhang_SelfLiftSampler": "🎯 H3 放大采样器",
-    "BanZhang_H3MemoryOptimizer": "💾 H3 显存优化",
+    "BanZhang_H3MemoryOptimizer": "💾 H3 显存优化·高级",
+    "BanZhang_H3MemoryOptimizerSimple": "💾 H3 显存优化",
 }

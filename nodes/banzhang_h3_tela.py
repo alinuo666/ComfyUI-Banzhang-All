@@ -1,0 +1,823 @@
+"""导演台 Tela 三采：配置节点只保存选择，执行节点由导演台提交时装配。"""
+import codecs
+import json
+import math
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+import time
+from uuid import uuid4
+
+from PIL import Image
+import comfy.model_management as mm
+from comfy.utils import ProgressBar
+from comfy_execution.utils import get_executing_context
+from server import PromptServer
+import folder_paths
+
+from ..banzhang_ffmpeg import find_ffmpeg, find_ffprobe
+from ..core import csglide_store
+from ..core.csglide_assets import load_image, resolve_asset
+from ..core.h3_fast_encode import align_h3_frames, compress_ref_video_frames
+from ..core.tela_runtime import media_env, resolve_executable
+from ..core.tela_lora_compat import stage_compatible_lora
+from .csglide_cast import (
+    MIN_REF_FRAMES, REF_IMAGE_SHORT_EDGE, _filter_refs_by_prompt, _fit_long, _load_video_frames,
+    _merge_db_authority, _ref_target_long, _resolve_wired_content, _round_canvas, _seg_dir_of,
+    alias_table, build_tag_map, expand_aliases, normalize_refs, parse_h3_data,
+)
+
+
+OFF = "关闭"
+NONE = "无"
+AUTO = "自动"
+CONFIG = "BanZhang_H3TelaEngine"
+RENDER = "BanZhang_H3TelaRender"
+SAMPLERS = ("euler", "lcm", "piflow", "euler_ancestral", "res_multistep",
+            "dpmpp_2m", "dpmpp_2m_sde", "er_sde", "dpmpp_3m_sde")
+SCHEDULERS = ("12/3", "6/3", "3/3", "1/1")
+VRAM_BUDGETS = (AUTO, "6gb", "8gb", "12gb", "16gb", "24gb", "32gb")
+MAX_LORAS = 10
+
+
+def _choices(category):
+    return sorted(name for name in folder_paths.get_filename_list(category)
+                  if name.lower().endswith(".safetensors"))
+
+
+def _config_inputs():
+    models = _choices("diffusion_models")
+    loras = _choices("loras")
+    fields = {
+        "enabled": ("BOOLEAN", {"default": True, "label_on": "Tela", "label_off": "ComfyUI"}),
+        "model": ([OFF, *models],),
+        "lora": ([NONE, *loras],),
+        "strength": ("FLOAT", {"default": 1.0, "min": 0.0, "max": 2.0, "step": 0.05}),
+        "steps": ("INT", {"default": 4, "min": 1, "max": 80}),
+        "noise_seed_value": ("INT", {"default": 0, "min": 0, "max": 0x7FFFFFFFFFFFFFFF}),
+    }
+    for stage in (2, 3):
+        fields[f"scale_{stage}"] = ("FLOAT", {"default": 1.5, "min": 1.0, "max": 2.0, "step": 0.05})
+        fields[f"denoise_{stage}"] = ("FLOAT", {"default": 0.5, "min": 0.05, "max": 1.0, "step": 0.05})
+    fields["stage_count"] = ("INT", {"default": 3, "min": 1, "max": 3})
+    return fields
+
+
+def _sampling_inputs():
+    # 新字段一律追加在末尾，旧工作流按位置恢复 widgets_values 时不受影响。
+    return {
+        "sampler": (list(SAMPLERS),),
+        "scheduler": (list(SCHEDULERS),),
+        "custom_sigmas": ("STRING", {"default": ""}),
+        "lora_stack": ("STRING", {"default": ""}),
+        "text_encoder": ([AUTO, *_choices("text_encoders")],),
+        "video_vae": ([AUTO, *_choices("vae")],),
+        "audio_vae": ([AUTO, *_choices("vae")],),
+        "spark": ("BOOLEAN", {"default": False, "label_on": "稀疏 Spark", "label_off": "密集"}),
+        "spark_topk": ("FLOAT", {"default": 0.2, "min": 0.05, "max": 0.95, "step": 0.05}),
+        "spark_warmup": ("FLOAT", {"default": 0.2, "min": 0.0, "max": 1.0, "step": 0.05}),
+        "vram_budget": (list(VRAM_BUDGETS),),
+    }
+
+
+class H3TelaEngine:
+    CATEGORY = "👨‍🏫班长/视频处理"
+    DESCRIPTION = ("从导演台运行当前段，使用文案台和媒体架当前段输入。"
+                   "AnyFlow2 请选择已转换的 Tela safetensors。")
+    FUNCTION = "configure"
+    RETURN_TYPES = ("BZ_TELA_CONFIG",)
+    RETURN_NAMES = ("引擎配置",)
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": _config_inputs(), "optional": _sampling_inputs()}
+
+    def configure(self, **settings):
+        return (settings,)
+
+
+def _weight_path(source, target):
+    if not source or not Path(source).is_file():
+        raise ValueError("Tela 找不到所选权重。")
+    path = Path(source).resolve()
+    try:
+        os.link(path, target)
+    except OSError:
+        # 引擎、临时目录和模型可以分盘。无需复制权重。
+        return path
+    return target
+
+
+def _save_frame(frame, path):
+    rgb = frame[0, ..., :3].detach().clamp(0, 1).mul(255).round().byte().cpu().numpy()
+    Image.fromarray(rgb).save(path)
+    return path
+
+
+def _keyframe_args(cfg, first_frame, last_frame, work):
+    args = []
+    for key, frame in (("first", first_frame), ("last", last_frame)):
+        slot = cfg.get(key) or {}
+        if frame is None and slot.get("file"):
+            frame = load_image(slot["file"])
+        if frame is not None:
+            args.extend((f"--{key}-frame", str(_save_frame(frame, work / f"{key}.png"))))
+    return args
+
+
+def _reference_args(cfg, work, keyframes):
+    prompt = cfg["prompt"]
+    if cfg.get("alias") is not False:
+        aliases, strict = alias_table(cfg)
+        prompt = expand_aliases(prompt, aliases, strict)
+    prompt = normalize_refs(prompt)
+    if cfg["mode"] == "fl2va":
+        tags, _ = build_tag_map(cfg, "--first-frame" in keyframes, "--last-frame" in keyframes)
+        flags = list(keyframes)
+    else:
+        _, over = _filter_refs_by_prompt(cfg, prompt)
+        if over:
+            raise ValueError("Tela 本段引用的素材超过导演台单段上限，请减少提示词中的引用。")
+        flags, tags = _rack_args(cfg, work)
+
+    def replace(match):
+        token = match.group()
+        if token not in tags:
+            raise ValueError(f"Tela 无法解析参考标签 {token}，请核对本段的生成模式和素材槽位。")
+        return tags[token]
+    return flags, re.sub(r"@(?:视频音频|图片|视频|音频)\d+|@(?:first|last)\b", replace, prompt)
+
+
+def _convert_media(args, label, frames=None):
+    ffmpeg = find_ffmpeg()
+    if not ffmpeg:
+        raise RuntimeError("找不到 FFmpeg，无法准备 Tela 参考素材。")
+    flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+    command = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", *args]
+    if frames is None:
+        result = subprocess.run(command, stdin=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                creationflags=flags, timeout=120)
+    else:
+        with tempfile.TemporaryFile() as errors:
+            with subprocess.Popen(command, stdin=subprocess.PIPE, stderr=errors, creationflags=flags) as proc:
+                try:
+                    for frame in frames:
+                        mm.throw_exception_if_processing_interrupted()
+                        rgb = frame.clamp(0, 1).mul(255).round().byte().cpu().contiguous().numpy()
+                        proc.stdin.write(memoryview(rgb).cast("B"))
+                    proc.stdin.close()
+                    code = proc.wait(timeout=120)
+                except BrokenPipeError:
+                    code = proc.wait(timeout=10)
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+            errors.seek(0)
+            result = subprocess.CompletedProcess(command, code, stderr=errors.read())
+    if result.returncode:
+        detail = result.stderr.decode("utf-8", "replace").strip()
+        raise RuntimeError(f"Tela 无法准备 {label}：{detail}")
+
+
+def _slot_trim(slot):
+    start = float(slot.get("start") or 0)
+    end = slot.get("end")
+    stop = float(end) if end not in (None, "") else None
+    if stop is not None and stop <= start:
+        raise ValueError("媒体架素材的结束时间必须晚于开始时间。")
+    return start, stop
+
+
+def _prepare_video(slot, cfg, source, path, label):
+    start, end = _slot_trim(slot)
+    frames = _load_video_frames(
+        slot["file"], start, end, cfg["length"], scale_to_canvas=True,
+        size_mode=cfg["ref_video_size"], canvas_long=max(cfg["width"], cfg["height"]),
+        fps=float(slot.get("fps") or cfg["ref_video_fps"]),
+    )
+    frames, _, count = compress_ref_video_frames(
+        frames, mode=cfg["ref_video_compress"], min_frames=MIN_REF_FRAMES)
+    count = align_h3_frames(count, MIN_REF_FRAMES)
+    if count < MIN_REF_FRAMES:
+        raise ValueError(f"Tela 的 {label} 裁剪和抽帧后只有 {count} 帧，至少需要 {MIN_REF_FRAMES} 帧。")
+    _, height, width, _ = frames.shape
+    args = ["-f", "rawvideo", "-pixel_format", "rgb24", "-video_size", f"{width}x{height}",
+            "-framerate", "24", "-i", "pipe:0"]
+    if slot.get("audio"):
+        args.extend(("-ss", str(start)))
+        if end is not None:
+            args.extend(("-t", str(end - start)))
+        args.extend(("-i", str(source), "-map", "1:a:0", "-c:a", "aac"))
+    args.extend(("-map", "0:v:0", "-c:v", "libx264rgb", "-preset", "ultrafast", "-crf", "0", str(path)))
+    _convert_media(args, label, frames[:count])
+    return str(path)
+
+
+def _prepare_image(slot, cfg, path):
+    frame = load_image(slot["file"])
+    _, height, width, _ = frame.shape
+    mode = cfg["ref_image_size"]
+    if mode == "raw":
+        scale = min(1.0, REF_IMAGE_SHORT_EDGE / min(width, height))
+        w, h = _round_canvas(width * scale), _round_canvas(height * scale)
+    else:
+        limit = _ref_target_long(mode, max(cfg["width"], cfg["height"]))
+        scale = min(1.0, limit / max(width, height))
+        w, h = _fit_long(width * scale), _fit_long(height * scale)
+    return f"{_save_frame(frame, path)}:{w}x{h}"
+
+
+def _rack_args(cfg, work):
+    flags = []
+    for kind, cn in (("images", "图片"), ("videos", "视频"), ("audios", "音频")):
+        for index, slot in enumerate(cfg[kind], 1):
+            if not slot:
+                continue
+            label = f"@{cn}{index}"
+            stem = work / f"{kind}-{index}"
+            source = resolve_asset(slot["file"])
+            if source is None:
+                raise ValueError(f"Tela 找不到媒体架素材 {label}。")
+            if kind == "images":
+                ref = _prepare_image(slot, cfg, stem.with_suffix(".png"))
+            elif kind == "videos":
+                ref = _prepare_video(slot, cfg, source, stem.with_suffix(".mp4"), label)
+            else:
+                start, end = _slot_trim(slot)
+                ref = str(stem.with_suffix(".wav"))
+                args = ["-ss", str(start), "-i", str(source), "-map", "0:a:0", "-vn"]
+                if end is not None:
+                    args.extend(("-t", str(end - start)))
+                _convert_media([*args, "-c:a", "pcm_s16le", ref], label)
+            flags.extend(("--ref", ref))
+    tags, _ = build_tag_map(cfg, False, False)
+    return flags, tags
+
+
+def _console_line(label, line):
+    if line.strip():
+        print(f"[Tela · {label}] {line}", flush=True)
+
+
+class _TelaRun:
+    """为提交本次任务的浏览器提供阶段状态和实际时钟。"""
+
+    event = "banzhang.tela.run"
+
+    def __init__(self, count):
+        self.context = get_executing_context()
+        self.server = PromptServer.instance
+        self.client_id = getattr(self.server, "client_id", None)
+        self.total = count
+        self.started = time.monotonic()
+        self.stage_started = self.started
+        self.stage = 0
+        self.durations = []
+        self.estimates = [None] * count
+        self.keys = [None] * count
+        self.history = {}
+        self.last_message = ""
+        self.last_update = 0
+
+    def set_estimate(self, stage, key, seconds):
+        self.keys[stage - 1] = key
+        self.estimates[stage - 1] = seconds or None
+
+    def remember(self, stage, seconds):
+        key = self.keys[stage - 1]
+        if key:
+            self.history[key] = seconds
+            _eta_save(self.history)
+
+    def tick(self):
+        # 引擎采样期间不打日志，靠心跳让进度条和剩余时间继续走。
+        self.emit("running", self.last_message)
+
+    def emit(self, state, message="", *, force=False):
+        now = time.monotonic()
+        if message:
+            self.last_message = str(message)
+        if not self.context or not self.client_id or (not force and now - self.last_update < .35):
+            return
+        self.last_update = now
+        progress = eta = None
+        if self.estimates and all(self.estimates):
+            total_est = sum(self.estimates)
+            done_est = sum(self.estimates[:max(self.stage - 1, 0)])
+            current = self.estimates[self.stage - 1] if 0 < self.stage <= self.total else 0.0
+            if current:
+                done_est += min(now - self.stage_started, current)
+            if state == "success":
+                progress, eta = 1.0, 0.0
+            else:
+                progress = min(done_est / total_est, 0.999)
+                eta = round(max(total_est - done_est, 0.0), 1)
+        self.server.send_sync(self.event, {
+            "node": str(self.context.node_id), "prompt_id": self.context.prompt_id,
+            "state": state, "stage": self.stage, "total_stages": self.total,
+            "elapsed": round(now - self.started, 2),
+            "stage_elapsed": round(now - self.stage_started, 2),
+            "durations": list(self.durations),
+            "progress": progress, "eta": eta,
+            "message": re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", str(message))[:480],
+        }, self.client_id)
+
+    def begin_stage(self, stage, detail):
+        self.stage = stage
+        self.stage_started = time.monotonic()
+        self.emit("running", detail, force=True)
+
+    def finish_stage(self):
+        elapsed = round(time.monotonic() - self.stage_started, 2)
+        self.durations.append(elapsed)
+        self.emit("running", "成片已校验", force=True)
+        return elapsed
+
+
+class _LiveLog:
+    """读取正在追加的原始日志，保留跨读取边界的 UTF-8 字符和短行。"""
+
+    def __init__(self, reader, label):
+        self.reader = reader
+        self.label = label
+        self.decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        self.remainder = ""
+
+    def forward(self, *, final=False, on_line=None):
+        raw = self.reader.read() if final else self.reader.read(65536)
+        text = self.remainder + self.decoder.decode(raw, final=final)
+        lines = re.split(r"[\r\n]+", text)
+        self.remainder = "" if final else lines.pop()
+        for line in lines:
+            _console_line(self.label, line)
+        if on_line:
+            line = next((line for line in reversed(lines) if line.strip()), None)
+            if line:
+                on_line(line)
+        return bool(raw)
+
+
+def _run(command, cwd, env, log, label, report=None, heartbeat=None):
+    flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+    with log.open("wb") as output, log.open("rb") as reader:
+        live = _LiveLog(reader, label)
+        with subprocess.Popen(command, cwd=cwd, env=env, stdout=output, stderr=subprocess.STDOUT,
+                              creationflags=flags) as proc:
+            started = last_report = last_beat = time.monotonic()
+            try:
+                while True:
+                    now = time.monotonic()
+                    if live.forward(on_line=report):
+                        last_report = now
+                    elif now - last_report >= 15:
+                        _console_line(label, f"Tela 仍在运行，阶段已用 {now - started:.0f} 秒")
+                        last_report = now
+                    if heartbeat and now - last_beat >= 1:
+                        heartbeat()
+                        last_beat = now
+                    mm.throw_exception_if_processing_interrupted()
+                    try:
+                        result = proc.wait(timeout=0.25)
+                        break
+                    except subprocess.TimeoutExpired:
+                        continue
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
+                live.forward(final=True, on_line=report)
+    if result:
+        lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
+        raise RuntimeError("Tela 执行失败，完整日志：%s\n%s" % (log, "\n".join(lines[-7:])))
+
+
+def _verify_clip(file, width, height, frames):
+    ffprobe = find_ffprobe()
+    if not ffprobe:
+        raise RuntimeError("找不到 ffprobe，无法校验 Tela 成片。")
+    data = json.loads(subprocess.check_output(
+        [ffprobe, "-v", "error", "-show_entries",
+         "stream=codec_type,width,height,nb_frames,duration,r_frame_rate", "-of", "json", str(file)],
+        timeout=20, creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0))
+    streams = {s["codec_type"]: s for s in data["streams"]}
+    v, a = streams.get("video", {}), streams.get("audio", {})
+    if ((v.get("width"), v.get("height"), int(v.get("nb_frames") or 0), v.get("r_frame_rate"))
+            != (width, height, frames, "24/1")
+            or abs(float(a.get("duration", 0)) - frames / 24) > 0.12):
+        raise RuntimeError("Tela 成片尺寸、帧数或音轨时长校验失败。")
+
+
+def _lora_settings(settings):
+    raw = settings.get("lora_stack", "")
+    if raw == "":
+        return [(settings["lora"], settings["strength"])] if (
+            settings["lora"] != NONE and settings["strength"]) else []
+    try:
+        rows = json.loads(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Tela 的 LoRA 列表格式有误。") from exc
+    if not isinstance(rows, list) or len(rows) > MAX_LORAS:
+        raise ValueError(f"Tela 最多可设置 {MAX_LORAS} 条 LoRA。")
+    jobs = []
+    seen = set()
+    for i, row in enumerate(rows, 1):
+        if not isinstance(row, dict) or type(row.get("on")) is not bool:
+            raise ValueError(f"Tela 第 {i} 条 LoRA 的启用状态无效。")
+        if not row["on"]:
+            continue
+        strength = row.get("strength")
+        if type(strength) not in (int, float) or not 0 <= strength <= 2:
+            raise ValueError(f"Tela 第 {i} 条 LoRA 的强度必须在 0 至 2 之间。")
+        if not strength:
+            continue
+        name = row.get("file")
+        if not isinstance(name, str) or not name or name == NONE:
+            raise ValueError(f"请给 Tela 第 {i} 条 LoRA 选择文件。")
+        if name in seen:
+            raise ValueError(f"Tela 的 LoRA 重复启用：{name}")
+        seen.add(name)
+        jobs.append((name, strength))
+    return jobs
+
+
+def _stage_options(settings, work):
+    model = settings["model"]
+    if model not in _choices("diffusion_models"):
+        raise ValueError("请在 Tela 节点选择低模。")
+    model_path = _weight_path(folder_paths.get_full_path("diffusion_models", model),
+                       work / "checkpoint.safetensors")
+    loras = []
+    notes = []
+    for i, (lora, strength) in enumerate(_lora_settings(settings), 1):
+        if lora not in _choices("loras"):
+            raise ValueError(f"Tela 找不到所选 LoRA：{lora}")
+        path = _weight_path(folder_paths.get_full_path("loras", lora), work / f"lora-{i}.safetensors")
+        path, skipped, examples, dequantized = stage_compatible_lora(
+            path, work / f"lora-{i}-compat.safetensors")
+        if skipped:
+            notes.append(f"LoRA「{lora}」有 {skipped} 个目标 Tela 不支持（如 {examples[0]}），"
+                         "已自动跳过，其余目标正常生效。")
+        if dequantized:
+            notes.append(f"LoRA「{lora}」为自家量化格式（NF4/int8），已按原生加载器同款公式"
+                         "反量化成 fp16 供 Tela 使用，无新增损失。")
+        loras.append((lora, strength, path))
+    return model_path, loras, notes
+
+
+def _sampling_options(settings):
+    sampler = settings.get("sampler", SAMPLERS[0])
+    scheduler = settings.get("scheduler", SCHEDULERS[0])
+    if sampler not in SAMPLERS or scheduler not in SCHEDULERS:
+        raise ValueError("Tela 的采样器或调度器无效，请重新选择。")
+    raw = settings.get("custom_sigmas", "").strip()
+    if not raw:
+        return sampler, scheduler, settings["steps"], []
+    try:
+        sigmas = [float(value) for value in re.split(r"[\s,，]+", raw)]
+    except ValueError as exc:
+        raise ValueError("自定义 Sigma 只能填写数字，使用逗号或空格分隔。") from exc
+    if (not 2 <= len(sigmas) <= 81 or sigmas[-1] != 0
+            or any(not math.isfinite(v) or not 0 <= v <= 1 for v in sigmas)
+            or any(a <= b for a, b in zip(sigmas, sigmas[1:]))):
+        raise ValueError("自定义 Sigma 须填 2 至 81 个 0 到 1 的数，严格递减并以 0 结尾。")
+    return sampler, scheduler, len(sigmas) - 1, sigmas
+
+
+def _asset_args(settings):
+    args = []
+    for key, flag, category, label in (
+            ("text_encoder", "--text-encoder", "text_encoders", "文本编码器"),
+            ("video_vae", "--video-vae", "vae", "视频 VAE"),
+            ("audio_vae", "--audio-vae", "vae", "音频 VAE")):
+        name = settings.get(key, AUTO)
+        if name == AUTO:
+            continue
+        if name not in _choices(category):
+            raise ValueError(f"Tela 找不到所选{label}：{name}")
+        # 显式绝对路径绕过引擎的模型根搜索，子目录和中文路径都可直接加载。
+        args += [flag, str(folder_paths.get_full_path(category, name))]
+    return args
+
+
+def _spark_options(settings):
+    spark = settings.get("spark") is True
+    topk = settings.get("spark_topk", 0.2)
+    warmup = settings.get("spark_warmup", 0.2)
+    if type(topk) not in (int, float) or not 0 < topk < 1:
+        raise ValueError("Tela 稀疏保留比例必须在 0 到 1 之间（不含端点）。")
+    if type(warmup) not in (int, float) or not 0 <= warmup <= 1:
+        raise ValueError("Tela 稀疏热身比例必须在 0 到 1 之间。")
+    args = ["--spark", "on" if spark else "off"]
+    if spark:
+        args += ["--spark-topk", str(topk), "--spark-warmup", str(warmup)]
+    return args, {"spark": spark, "spark_topk": topk, "spark_warmup": warmup}
+
+
+def _vram_options(settings):
+    budget = settings.get("vram_budget", AUTO)
+    if budget not in VRAM_BUDGETS:
+        raise ValueError("Tela 显存预算档位无效。")
+    args = [] if budget == AUTO else ["--vram-budget", budget]
+    return args, {"vram_budget": budget}
+
+
+def _file_stamp(path):
+    try:
+        info = os.stat(path)
+    except (OSError, TypeError):
+        return "missing"
+    return f"{info.st_mtime_ns}:{info.st_size}"
+
+
+def _eta_key(frames, steps, width, height, sampler, scheduler, mode, spark, budget, denoise, stage):
+    return "|".join(str(value) for value in (
+        frames, steps, width, height, sampler, scheduler, mode, spark, budget, denoise, stage))
+
+
+def _eta_file():
+    return Path(folder_paths.get_user_directory()).resolve() / "tools" / "tela" / "eta_history.json"
+
+
+def _eta_save(history):
+    path = _eta_file()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(history, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _eta_bootstrap():
+    """历史耗时库为空时，从已有成片日志回填，让老规格首跑也有估算。"""
+    root = Path(folder_paths.get_output_directory()) / "tela"
+    try:
+        directories = sorted((entry for entry in root.iterdir() if entry.is_dir()),
+                             key=lambda entry: entry.stat().st_mtime, reverse=True)[:30]
+    except OSError:
+        return {}
+    history = {}
+    for directory in directories:
+        try:
+            record = json.loads((directory / "logs" / "采样参数.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(record, dict):
+            continue
+        for index, stage in enumerate(record.get("stages") or [], 1):
+            seconds = stage.get("elapsed_seconds")
+            if not isinstance(seconds, (int, float)) or seconds <= 0:
+                continue
+            key = _eta_key(stage.get("frames"), stage.get("requested_steps"), stage.get("width"),
+                           stage.get("height"), record.get("sampler"), record.get("scheduler"),
+                           record.get("director_mode"), bool(record.get("spark")),
+                           record.get("vram_budget") or AUTO, stage.get("denoise"), index)
+            history.setdefault(key, float(seconds))
+    return history
+
+
+def _eta_load():
+    try:
+        history = json.loads(_eta_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        history = {}
+    if not isinstance(history, dict):
+        history = {}
+    history = {key: float(value) for key, value in history.items()
+               if isinstance(value, (int, float)) and value > 0}
+    if not history:
+        history = _eta_bootstrap()
+        if history:
+            _eta_save(history)
+    return history
+
+
+def _render_stages(settings, cfg, work, exe, log_dir, run, first_frame, last_frame):
+    sampler, scheduler, steps, sigmas = _sampling_options(settings)
+    model, loras, lora_notes = _stage_options(settings, work)
+    for note in lora_notes:
+        print("[Tela · LoRA]", note)
+        run.emit("preparing", note, force=True)
+    spark_args, spark_record = _spark_options(settings)
+    vram_args, vram_record = _vram_options(settings)
+    asset_args = _asset_args(settings)
+    keyframes = _keyframe_args(cfg, first_frame, last_frame, work) if cfg["mode"] == "fl2va" else []
+    ref_args, prompt = _reference_args(cfg, work, keyframes)
+    prompt_path = work / "prompt.txt"
+    prompt_path.write_text(prompt or "A continuous cinematic shot.", encoding="utf-8")
+    env = media_env()
+    width = max(32, int(cfg["width"]) // 32 * 32)
+    height = max(32, int(cfg["height"]) // 32 * 32)
+    frames = int(cfg["length"])
+    if frames < 5 or (frames - 5) % 17:
+        raise ValueError("Tela 三采要求导演台帧数符合 17n+5，请检查段落时长。")
+    seed = settings["noise_seed_value"]
+    mm.unload_all_models()
+    mm.soft_empty_cache()
+    progress = ProgressBar(run.total)
+    outputs = []
+    log_path = log_dir / "采样参数.json"
+    record = {"model": settings["model"], "seed": seed, "sampler": sampler,
+              "scheduler": scheduler, "custom_sigmas": sigmas,
+              "text_encoder": settings.get("text_encoder", AUTO),
+              "video_vae": settings.get("video_vae", AUTO),
+              "audio_vae": settings.get("audio_vae", AUTO),
+              **spark_record,
+              **vram_record,
+              "loras": [{"file": name, "strength": strength} for name, strength, _ in loras],
+              **({"lora_compat": lora_notes} if lora_notes else {}),
+              "director_mode": cfg["mode"], "requested_ref_encode_mode": cfg["ref_encode_mode"],
+              "requested_ref_scale_hd": cfg["ref_scale_hd"], "stages": []}
+    run.history = _eta_load()
+    est_w, est_h = width, height
+    for stage in range(1, run.total + 1):
+        if stage > 1:
+            scale = settings[f"scale_{stage}"]
+            est_w = max(est_w, round(est_w * scale / 32) * 32)
+            est_h = max(est_h, round(est_h * scale / 32) * 32)
+        denoise = 1.0 if stage == 1 else settings[f"denoise_{stage}"]
+        key = _eta_key(frames, steps, est_w, est_h, sampler, scheduler, cfg["mode"],
+                       spark_record["spark"], vram_record["vram_budget"], denoise, stage)
+        run.set_estimate(stage, key, run.history.get(key))
+    for stage in range(1, run.total + 1):
+        output = work / f"s{stage}.mp4"
+        cmd = [str(exe), "render", "--checkpoint", str(model), "--lora", "none",
+               "--prompt", "@" + str(prompt_path), "--frames", str(frames), "--seed", str(seed),
+               "--cfg", "1", "--shift", scheduler, "--sampler", sampler, "--preview", "off",
+               "--steps", str(steps), *spark_args, *vram_args, "--crf", "10", *asset_args]
+        if sigmas:
+            cmd += ["--knots", ",".join(str(value) for value in sigmas)]
+        for _, strength, path in loras:
+            cmd += ["--lora", f"{path}:{strength}:fold"]
+        if stage == 1:
+            cmd += ["--audio", "generate", *ref_args]
+        else:
+            scale = settings[f"scale_{stage}"]
+            width = max(width, round(width * scale / 32) * 32)
+            height = max(height, round(height * scale / 32) * 32)
+            cmd += ["--canvas", str(outputs[-1]), "--audio", str(outputs[0]),
+                    "--denoise", str(settings[f"denoise_{stage}"])]
+        label = ("一采", "二采", "三采")[stage - 1]
+        denoise = 1.0 if stage == 1 else settings[f"denoise_{stage}"]
+        record["stages"].append({
+            "stage": label, "width": width, "height": height, "frames": frames,
+            "requested_steps": steps, "denoise": denoise,
+        })
+        log_path.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+        detail = (f"{width}×{height} / {frames} 帧 / {sampler} / "
+                  f"基础 {steps} 步 / 重绘强度 {denoise:g}")
+        _console_line(label, detail)
+        run.begin_stage(stage, detail)
+        try:
+            _run([*cmd, "--size", f"{width}x{height}", "-o", str(output)], work, env,
+                 log_dir / f"s{stage}.log", label, lambda line: run.emit("running", line),
+                 heartbeat=run.tick)
+            _verify_clip(output, width, height, frames)
+        except Exception as exc:
+            raise RuntimeError(f"Tela {label}失败：{exc}") from exc
+        elapsed = run.finish_stage()
+        record["stages"][-1]["elapsed_seconds"] = elapsed
+        run.remember(stage, elapsed)
+        log_path.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+        outputs.append(output)
+        progress.update_absolute(stage)
+    return outputs
+
+
+class H3TelaRender(H3TelaEngine):
+    RETURN_TYPES = ()
+    RETURN_NAMES = ()
+    OUTPUT_NODE = True
+    CATEGORY = "_internal"
+    FUNCTION = "render"
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        fields = _config_inputs()
+        fields.update({
+            "director": ("STRING", {"forceInput": True}),
+        })
+        limit = fields.pop("stage_count")
+        return {"required": fields, "optional": {
+            **_sampling_inputs(),
+            "refs": ("H3_REFS",), "stage_count": limit,
+            "prompt_text": ("STRING", {"forceInput": True}),
+            "h3_override": ("STRING", {"forceInput": True}),
+            "first_frame": ("IMAGE",), "last_frame": ("IMAGE",),
+        }}
+
+    @classmethod
+    def IS_CHANGED(cls, **kwargs):
+        # 恒 NaN 会让同参数重跑永远不命中缓存。改为确定性指纹：
+        # 全部 widget 设置＋底模/编码器/LoRA 源文件的 mtime/size，
+        # 连线输入在 IS_CHANGED 时为 None，剔除后由上游祖先签名负责。
+        settings = {key: value for key, value in kwargs.items() if value is not None}
+        stamps = []
+        for key, category in (("model", "diffusion_models"), ("text_encoder", "text_encoders"),
+                              ("video_vae", "vae"), ("audio_vae", "vae")):
+            name = settings.get(key)
+            if name not in (None, OFF, AUTO):
+                stamps.append(_file_stamp(folder_paths.get_full_path(category, name)))
+        try:
+            names = [name for name, _ in _lora_settings(settings)]
+        except (ValueError, KeyError, TypeError):
+            names = []
+        for name in names:
+            stamps.append(_file_stamp(folder_paths.get_full_path("loras", name)))
+        return json.dumps(settings, sort_keys=True, ensure_ascii=False) + "|" + "|".join(stamps)
+
+    def render(self, director, prompt_text=None, refs=None, stage_count=3,
+               h3_override=None, first_frame=None, last_frame=None, **settings):
+        if type(stage_count) is not int or not 1 <= stage_count <= 3:
+            raise ValueError("出片范围只能选一采、二采或三采。")
+        run = _TelaRun(stage_count)
+        run.emit("preparing", "检查模型、素材与段落", force=True)
+        try:
+            result = self._render(director, prompt_text, refs, settings, run,
+                                  h3_override, first_frame, last_frame)
+        except mm.InterruptProcessingException:
+            run.emit("cancelled", "已停止", force=True)
+            raise
+        except Exception as exc:
+            run.emit("error", str(exc).splitlines()[0], force=True)
+            raise
+        run.emit("success", "成片已生成", force=True)
+        return result
+
+    def _render(self, director, prompt_text, refs, settings, run,
+                h3_override, first_frame, last_frame):
+        from .. import csglide_chain as chain
+        from ..core.csglide_ticket import resolve_clip_id
+
+        if settings.get("enabled") is not True:
+            raise ValueError("Tela 未开启，请用导演台提交。")
+        submitted = parse_h3_data(director)
+        identity = submitted.get("chain") or {}
+        cfg = submitted
+        if h3_override and str(h3_override).strip():
+            cfg = parse_h3_data(h3_override)
+            override_id = cfg.get("chain") or {}
+            if any(override_id.get(key) and override_id[key] != identity.get(key)
+                   for key in ("name", "clip", "shot")):
+                raise ValueError("Tela 外接导演参数的段落与当前提交不一致。请切到同一段后再运行。")
+            if refs is None:
+                refs = {"slots": {kind: cfg[kind] for kind in ("images", "videos", "audios")}}
+            if prompt_text is None:
+                prompt_text = cfg["prompt"]
+        elif not cfg.get("push_film_latent"):
+            directory, saved_clip = _seg_dir_of(cfg)
+            if directory and saved_clip.startswith("clip_"):
+                try:
+                    state = (csglide_store.load_clip_doc(directory, saved_clip) or {}).get("state")
+                    if isinstance(state, dict) and state:
+                        cfg = _merge_db_authority(cfg, state, saved_clip)
+                except Exception as exc:
+                    _console_line("准备", f"读取段落设置失败，使用本次提交设置：{exc}")
+        _resolve_wired_content(cfg, refs, prompt_text, has_external_media=(
+            first_frame is not None or last_frame is not None))
+        name = identity.get("name") or ""
+        shot = identity.get("shot") or ""
+        if not name or not shot:
+            raise ValueError("请先在导演台选中已登记的分段。")
+        cid = resolve_clip_id(name, identity.get("clip") or "", shot, chain.film_summary)
+        if not cid:
+            raise ValueError("找不到导演台当前段的档案，请先刷新时间轴。")
+        cont = cfg.get("cont") or {}
+        if cont.get("file") or cont.get("latent_file"):
+            raise ValueError("Tela 当前只支持独立段。请关闭续拍后再运行。")
+        route = cfg.get("chain") or identity
+        if route.get("pin_head") or route.get("pin_tail"):
+            raise ValueError("Tela 首版要求独立重拍，请将头尾保留帧数设为 0。")
+        if run.total > 1 and cfg["mode"] == "fl2va":
+            raise ValueError("Tela 首尾帧模式目前支持一采。请将「出片到」设为一采。")
+        if cfg["mode"] == "ref2va" and (first_frame is not None or last_frame is not None
+                                       or cfg.get("first") or cfg.get("last")):
+            _console_line("准备", "当前导演台为多参考模式，首尾帧约束在「首/尾帧」模式下生效。")
+        for key, label in (("push_whole", "整片"), ("push_film_latent", "整片潜空间"),
+                           ("resume_first_take", "沿用一采档案"), ("resume_face_batch", "沿用修脸"),
+                           ("push_facefix_batch", "修脸整片潜空间")):
+            if cfg.get(key):
+                raise ValueError(f"当前 Tela 不支持导演台的「{label}」。")
+        exe = resolve_executable()
+        suffix = uuid4().hex[:16]
+        dest = Path(folder_paths.get_output_directory()) / "tela" / suffix
+        log_dir = dest / "logs"
+        log_dir.mkdir(parents=True)
+        print(f"[Tela 三采] 本次日志目录：{log_dir}", flush=True)
+        temp_root = Path(folder_paths.get_temp_directory()).resolve()
+        temp_root.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="tela-job-", dir=temp_root) as directory:
+            clips = _render_stages(settings, cfg, Path(directory), exe, log_dir, run,
+                                   first_frame, last_frame)
+            for file in clips:
+                shutil.move(file, dest / file.name)
+        return {"ui": {"videos": [
+            {"filename": file.name, "subfolder": f"tela/{suffix}", "type": "output",
+             "bz_name": name, "bz_cid": cid, "bz_role": "segment", "bz_stage": file.stem,
+             "bz_stage_why": "Tela 三采"} for file in clips]}}
+
+
+NODE_CLASS_MAPPINGS = {CONFIG: H3TelaEngine, RENDER: H3TelaRender}
+NODE_DISPLAY_NAME_MAPPINGS = {CONFIG: "🎬 Tela 三采引擎", RENDER: "Tela 三采执行"}

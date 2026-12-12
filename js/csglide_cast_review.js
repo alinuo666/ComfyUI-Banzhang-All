@@ -16,9 +16,9 @@ import { projectStore } from "./bz_project_store.js";
  * ============================================================ */
 
 export function installReview(ui) {
-  async function runDelivery(action) {
+  async function runDelivery(action, silent = false) {
     if (ui._bzDeliveryPreparing || ui.run || ui._bzRunPreparing || ui.node.bzStageBusy?.()) {
-      ui.lanesFlash("已有运行或整片处理尚未结束，请完成后再推送或导出");
+      if (!silent) ui.lanesFlash("已有运行或整片处理尚未结束，请完成后再推送或导出");
       return;
     }
     ui._bzDeliveryPreparing = true;
@@ -62,7 +62,7 @@ export function installReview(ui) {
     "/cglide/chain/export_film_plan?name=" + encodeURIComponent(name);
 
   /** 把导出计划翻成几行人话。一行一个事实，不写「可能」「建议」这种软话。 */
-  function exportNotes(plan) {
+  function exportNotes(plan, originalMuted = false) {
     const out = [];
     const miss = (plan.beyond || []).filter((r) => !r.playable);
     if (miss.length) {
@@ -97,21 +97,19 @@ export function installReview(ui) {
         + trims.map((r) => `第 ${r.index} 段：面板 ${r.panel} 帧、档案 ${r.archive} 帧`).join("；")
         + "）—— 成片接缝会重复播放一截，请重跑这几段再导出。");
     }
-    /* 20261111 方案 B：轨静音只改驱动混音，旧 mp4 里那条音轨已经混进去了，
-       导出抽不掉。这一行会进三选一对话框，「先续渲再导出」正好把它跑掉。 */
-    if (plan.film_mute_warning) out.push(plan.film_mute_warning);
+    if (!originalMuted && plan.film_mute_warning) out.push(plan.film_mute_warning);
     return out;
   }
 
   /** 第一个未就绪段（0-based）：续渲的起点。 */
-  function firstBadIndex(plan) {
+  function firstBadIndex(plan, originalMuted = false) {
     const idxs = [];
     (plan.missing || []).forEach((r) => idxs.push(r.index));
     (plan.beyond || []).filter((r) => !r.playable).forEach((r) => idxs.push(r.index));
     (plan.pending || []).forEach((r) => idxs.push(r.index));
     (plan.broken || []).forEach((r) => idxs.push(r.index));
     (plan.short || []).forEach((r) => idxs.push(r.index));
-    (plan.mute_stale_clips || []).forEach((i) => idxs.push(i));
+    if (!originalMuted) (plan.mute_stale_clips || []).forEach((i) => idxs.push(i));
     if (!idxs.length) {
       /* 兜底：老后端（无 missing 字段）报 no_film 时，从第 1 段起。 */
       return plan.blocker === "no_film" ? 0 : -1;
@@ -140,7 +138,8 @@ export function installReview(ui) {
       ui.lanesFlash(`当前时间轴阶段「${stageCn}」`
         + `（${plan.stage}）· ` + (plan.film_stage_warning || ""));
     }
-    let notes = plan.ok ? exportNotes(plan) : [];
+    const originalMuted = ui.monitor?.isOriginalMuted?.();
+    let notes = plan.ok ? exportNotes(plan, originalMuted) : [];
     /* 阻断态（一部成片都没有 / 中间缺段）：转成一条清单，同样给三选一 ——
        「先续渲再导出」从第一个未就绪段跑起、跑完自动导出。其余 blocker
        （no_such_clip 等 URL 异常）直接提示。 */
@@ -162,7 +161,7 @@ export function installReview(ui) {
         }
       }
       if (choice === "render") {
-        const from = firstBadIndex(plan);
+        const from = firstBadIndex(plan, originalMuted);
         const fromIdx = from >= 0 ? from : 0;
         ui.lanesFlash(`先续渲再导出 —— 从第 ${fromIdx + 1} 段开始，跑完自动导出`);
         if (ui.proj().idx !== fromIdx) ui.switchTo(fromIdx);
@@ -174,7 +173,7 @@ export function installReview(ui) {
         try { plan2 = await chainJSON(planURL(name)); }
         catch (err) { ui.lanesFlash("续渲后读不到档案：" + err.message); return; }
         if (!plan2.ok) { ui.lanesFlash(plan2.message || "还没有可导出的成片"); return; }
-        const notes2 = exportNotes(plan2);
+        const notes2 = exportNotes(plan2, originalMuted);
         if (notes2.length) {
           ui.lanesFlash("续渲未全部完成 —— 处理后再点「导出成片」");
           return;
@@ -233,10 +232,8 @@ export function installReview(ui) {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name, at: plan.at || null,
-          no_audio: (() => { try {
-            const b = document.querySelector(".bzf-wave-mute");
-            return !!b && b.dataset.off === "1";
-          } catch (_) { return false; } })() }),
+          no_audio: !!ui.monitor?.isOriginalMuted?.(),
+          timeline_audio: ui.monitor?.exportAudio?.() ?? null }),
       });
       if (startRes.status === 404) {
         throw new Error("后端还没有拼接接口 —— 重启一次 ComfyUI 再来"
@@ -259,7 +256,7 @@ export function installReview(ui) {
         }
         if (st.state === "done") { data = st.result || {}; break; }
         const label = { preparing: "准备导出", encoding: "拼片", copying: "无损拼接",
-          muxing: "封装成片", muting: "去除音轨" }[st.phase] || "拼片中";
+          muxing: "封装成片", mixing: "合入时间轴音频" }[st.phase] || "拼片中";
         paintProgress(label, st.percent);
       }
       if (!data) throw new Error("导出超过 10 分钟仍未完成，请查看终端日志");
@@ -291,7 +288,7 @@ export function installReview(ui) {
       if (handle) {
         paintProgress("写入文件");
         const fileRes = await api.fetchApi("/cglide/chain/export_film_file?name="
-          + encodeURIComponent(name));
+          + encodeURIComponent(name) + "&job=" + encodeURIComponent(start.job));
         if (fileRes.status === 404) {
           throw new Error("后端还没有读回接口 —— 重启一次 ComfyUI 再试");
         }
@@ -320,7 +317,7 @@ export function installReview(ui) {
         /* 降级：触发浏览器下载，存哪由浏览器说了算。 */
         const a = el("a");
         a.href = api.apiURL("/cglide/chain/export_film_file?name="
-          + encodeURIComponent(name));
+          + encodeURIComponent(name) + "&job=" + encodeURIComponent(start.job));
         a.download = defaultName;
         document.body.append(a);
         a.click();
@@ -404,9 +401,8 @@ export function installReview(ui) {
      「整片」口连到下游（视频合并 / 超分 → 视频合并）后，点按钮把**磁盘上已
      存好的整片文件**直接喂给下游，**导演台 / 媒体架 / 文案台 / CLIP / VAE 一个
      都不跑**（连 VAE、文本编码器都不加载）。步骤：
-       1. 调 /cglide/chain/preview_film?ensure=1 让后端把**时间轴所有段按净长**
-          拼成完整片（_preview.mp4，与监视器连播/保存成片同一条；段没变复用
-          缓存，只流复制不重渲染），这一步不依赖导演台执行；
+     1. 后端按当前阶段校验所有段，按净长拼成独立的整片文件。
+        同一源版本可复用，后台预览不会覆盖排队任务的文件；
        2. graphToPrompt 出全图，往里面注入一个临时 BanzhangVisualLoader
           （视频口 index 3）直接加载这个完整片文件；
        3. 从整片口「正向」追踪整条链（超分 → 视频合并 OUTPUT_NODE），不含导演台；
@@ -420,7 +416,14 @@ export function installReview(ui) {
   const isRef = (v, out) =>
     Array.isArray(v) && v.length === 2 && !!out[v[0]];
 
-  async function pushFilm(btn) {
+  async function pushFilm(btn, opts = {}) {
+    /* auto＝收片后的自动推送（整片口接了线即生效，见 csglide_cast_stageflow.js）：
+       失败只打控制台、不弹提示条，安静跳过；手动按钮行为一字不变。 */
+    const auto = !!opts.auto;
+    const report = (msg) => {
+      if (auto) console.warn("[自动推送整片] " + msg);
+      else ui.lanesFlash(msg);
+    };
     const castNode = ui.node;
     const outputs = castNode.outputs || [];
     const slotIdx = outputs.findIndex((o) => {
@@ -428,7 +431,7 @@ export function installReview(ui) {
       return nm === "整片" || nm === "wholefilm";
     });
     if (slotIdx < 0) {
-      ui.lanesFlash("节点上没有「整片」口 —— 重启 ComfyUI 让后端节点定义刷新后再试");
+      report("节点上没有「整片」口 —— 重启 ComfyUI 让后端节点定义刷新后再试");
       return;
     }
     /* 找连在整片口上的下游节点（去重）。 */
@@ -449,39 +452,26 @@ export function installReview(ui) {
     if (btn) { btn.dataset.busy = "1"; btn.disabled = true; btn.textContent = "推送中…"; }
     /* 子图直接读整片文件，不需要改导演台面板的 push_whole 开关。 */
     try {
-      /* 整片 = 时间轴上**所有段按净长拼成的完整片**（档案目录下的 _preview.mp4，
-         与监视器连播 / 「保存成片」是同一条片子），不是某一段自己的 clip
-         （clip_000x.mp4 只是单段、约 10 秒）。让后端 preview_film 现拼 / 取缓存：
-         ensure=1 时段内容或顺序变了就重拼（流复制 + 一次重编码，几秒），没变
-         直接复用缓存。这一步只读盘拼接、不渲染、也不执行导演台。 */
       const chainName = (ui.st && ui.st.chain && ui.st.chain.name) || "";
       if (!chainName) {
-        ui.lanesFlash("还没有工程名 —— 先在导演台里建 / 选一个工程再推送");
+        report("还没有工程名 —— 先在导演台里建 / 选一个工程再推送");
         return;
       }
-      let whole = "";
-      let wholeFrames = 0;
-      try {
-        const plan = await chainJSON(planURL(chainName));
-        if (!plan.ok || (plan.beyond || []).length) {
-          throw new Error(plan.message || "工程还有未生成的段，不能作为完整整片推送");
-        }
-        const pvUrl = "/cglide/chain/preview_film?name="
-          + encodeURIComponent(chainName) + "&ensure=1";
-        const pvRes = await api.fetchApi(pvUrl);
-        if (!pvRes.ok) throw new Error("HTTP " + pvRes.status);
-        const pv = await pvRes.json();
-        if (!pv.ok || !pv.path) {
-          throw new Error(pv.message || pv.blocker || "整片尚未拼好");
-        }
-        whole = pv.path;
-        wholeFrames = parseInt(pv.frames, 10) || 0;
-      } catch (e) {
-        ui.lanesFlash("整片拼不出来（" + e.message + "）—— 先渲染 / 播放至少一段再推送");
-        return;
+      const requestedStage = ui.stage || "";
+      const requestedClips = Math.max(0, ui.monitor?.clipCount?.() || 0);
+      const sourceRes = await api.fetchApi("/cglide/chain/push_film_source", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: chainName, stage: requestedStage, clips: requestedClips }),
+      });
+      if (sourceRes.status === 404) throw new Error("请完整重启 ComfyUI 后再推送整片");
+      const source = await sourceRes.json().catch(() => ({}));
+      if (!sourceRes.ok || !source.ok || !source.path || !source.frames || !source.clips) {
+        throw new Error(source.message || "整片尚未拼好");
       }
+      const whole = source.path;
       const pm = whole.match(/^(.*)[\\/]([^\\/]+)$/);
-      if (!pm) { ui.lanesFlash("整片路径无法解析：" + whole); return; }
+      if (!pm) { report("整片路径无法解析：" + whole); return; }
       const folder = pm[1];
       const fileOnly = pm[2];
 
@@ -628,8 +618,15 @@ export function installReview(ui) {
       /* 裁出子图。 */
       const sub = {};
       for (const nid of keep) if (out[nid]) sub[nid] = out[nid];
-      console.log("[推送整片] 整片文件：" + whole
-        + (wholeFrames ? "（" + wholeFrames + " 帧完整片）" : ""));
+      /* 自动推送的保险丝：下游合并节点若还接着渲染链的画面口，反向闭包会把
+         导演台/采样器整条吸进子图 —— 自动推送绝不该重跑渲染，安静跳过；
+         手动按钮保持原行为（接了什么用户自己清楚）。 */
+      if (auto && Object.values(sub).some((n) => n?.class_type === "CSGlideCastCS")) {
+        console.warn("[自动推送整片] 下游还接着渲染链（合并节点画面口等），跳过以免重跑渲染；要推请点手动按钮");
+        return;
+      }
+      const lenTxt = `${source.clips} 段 · ${source.frames} 帧`;
+      console.log("[推送整片] 整片文件：" + whole + "（" + lenTxt + "）");
       console.log("[推送整片] 整片链=" + [...forward].join("/"));
       console.log("[推送整片] 子图节点：" + Object.keys(sub).join("/")
         + "（不含导演台/媒体架/文案台/CLIP/VAE，不重跑）");
@@ -638,15 +635,23 @@ export function installReview(ui) {
          连线信息，只影响保存元数据，不影响执行）。 */
       const submission = { output: sub, workflow: p.workflow, bz_delivery: "whole_film" };
       if (ui.castName() !== chainName) throw new Error("工程已切换，请重新推送当前工程");
+      if (ui.stage && source.stage !== ui.stage) throw new Error("阶段已切换，请重新推送当前阶段");
+      const currentClips = ui.monitor?.clipCount?.();
+      if (currentClips >= 0 && currentClips !== source.clips) {
+        throw new Error("时间轴段数已变化，请重新推送整片");
+      }
+      const previewTargets = new Map([...forward]
+        .filter((nid) => sub[nid]?.class_type === "banzhangVideoCombine" && gbyid[nid])
+        .map((nid) => [nid, gbyid[nid]]));
+      const preview = { graph: app.graph, name: chainName, targets: previewTargets };
       projectStore.markDeliveryPrompt(submission);
       const res = await api.queuePrompt(0, submission);
       const id = res && (res.prompt_id || res.promptId);
       if (!id) throw new Error("服务端未返回任务 ID");
-      ui.stageFlowQueued?.(String(id));
-      const lenTxt = wholeFrames ? `${wholeFrames} 帧完整片 · ` : "";
-      ui.lanesFlash(`已推送 ${lenTxt}到 ${targets.length} 个下游节点（不重跑渲染）· 任务 ${id}`);
+      ui.stageFlowQueued?.(String(id), preview);
+      ui.lanesFlash(`${auto ? "已自动推送" : "已推送"} ${lenTxt}到 ${targets.length} 个下游节点（不重跑渲染）· 任务 ${id}`);
     } catch (err) {
-      ui.lanesFlash("推送整片失败：" + err.message);
+      report("推送整片失败：" + err.message);
     } finally {
       if (btn) {
         btn.dataset.busy = "";
@@ -672,391 +677,42 @@ export function installReview(ui) {
      判断「谁吃了某个口」就是找 `[导演台id, 口序号]` 引用；口序号一律
      outputs.findIndex(按名字) 现查，别抄旧注释里的数字（端口重排过一次，
      这里的「第 7 口 / `[导演台id, 6]`」就是重排前留下的过时说法）。 */
-  async function pushFilmLatent(btn) {
-    const castNode = ui.node;
-    const outputs = castNode.outputs || [];
-    /* 端口一律按**名字**找，绝不写死序号。20261106 后端把「模型」置顶后所有
-       输出口整体 +1：旧代码把「一采潜空间」硬编码成 2，而 2 现在是
-       「正面条件·二采三采」、真正的「潜空间」是 3。于是染脏染的是二采链、
-       硬断言又把二采采样器（它本来就该吃口 2）当成「偷偷跑一采」报出来，
-       推送 100% 失败（20261108 用户报）。ComfyUI 按序号存连线，节点定义一改
-       序号就漂，名字才是唯一稳定契约。 */
-    const normSlot = (o) =>
-      (o.name || "").toLowerCase().replace(/[\s_]+/g, "");
-    const slotIdx = outputs.findIndex((o) => ["wholefilmlatent", "整片潜空间"].includes(normSlot(o)));
-    const firstStageSlot = outputs.findIndex((o) => normSlot(o) === "潜空间");
-    if (slotIdx < 0) {
-      ui.lanesFlash("节点上没有「整片潜空间」口 —— 重启 ComfyUI 让后端节点定义刷新后再试");
-      return;
-    }
-    if (firstStageSlot < 0 || firstStageSlot === slotIdx) {
-      ui.lanesFlash("节点上找不到「潜空间」口（或它与「整片潜空间」重名）—— "
-        + "重启 ComfyUI 让后端节点定义刷新后再试；为安全起见已中止，避免偷偷跑一采");
-      return;
-    }
-    const chainName = (ui.st && ui.st.chain && ui.st.chain.name) || "";
-    if (!chainName) {
-      ui.lanesFlash("还没有工程名 —— 先在导演台里建 / 选一个工程再推送");
-      return;
-    }
-    const oldText = btn ? btn.textContent : "";
-    if (btn) { btn.dataset.busy = "1"; btn.disabled = true; btn.textContent = "拼潜空间中…"; }
-    /* 20261102 第二次返工：**不再靠 ui.commit() 把开关写进面板状态**。
-       实测它没能进到提交数据里（后端日志两次都说"开关关着"，而 0.89 秒跑完
-       证明 upstream 全走了缓存 —— h3_data 与上一轮逐字节相同）。
-       改成一刀到位：直接改**这次提交副本**里导演台的 h3_data JSON，改完回读
-       核对。这样开关和面板状态彻底解耦 —— 面板里永远不会残留 true（也就不会
-       让平时渲染白拼一条整片 latent），而这一笔提交必然带着 true。 */
-    /* 20261111 用户定：互斥器恢复**纯手动切换**，推送整片潜空间不再自动选路。
-       阶段 3 的自动选路块已整套删除。下面那段「只动本次提交副本、画布
-       selected 不变」的选路器剪枝是既有的省钱逻辑，与联动无关，保留。 */
+  async function renderFilmSecondStage() {
+    const name = ui.castName();
+    if (!name) { ui.lanesFlash("请先填写工程名"); return; }
     try {
-      const p = await app.graphToPrompt();
-      const out = p.output || p;
-      const castId = String(castNode.id);
-      const de = out[castId];
-      if (!de) {
-        throw new Error("导演台不在提交图里 —— 它可能被旁路 / 静音（Mute）了");
+      const stages = ui.node.bzStageDetected?.stages || [];
+      const second = stages.find((stage) => stage.kind === "latent" && stage.order === 2);
+      if (!second || ui.node.bzStageDetected.mode !== "group") {
+        throw new Error("请先在画布上配置导演台的二采阶段组");
       }
-      if (!de.inputs || typeof de.inputs["h3_data"] !== "string") {
-        throw new Error("拿不到导演台提交数据（h3_data）—— 这个节点可能不是导演台，"
-          + "或前端版本不兼容");
+      const inputBatch = JSON.parse(localStorage.getItem(facefixBatchKey(name)) || "null");
+      const clips = ui.proj().shots.map((shot) => String(shot.clip || ""));
+      if (inputBatch && (!inputBatch.complete || JSON.stringify(inputBatch.clips) !== JSON.stringify(clips)
+        || clips.some((clip) => !Number.isInteger(inputBatch.done?.[clip]) || inputBatch.done[clip] <= 0))) {
+        throw new Error("修脸批次未齐档或段落顺序已变化，请完成当前时间轴的修脸批次");
       }
-      let h3d = null;
-      try { h3d = JSON.parse(de.inputs["h3_data"] || "{}"); } catch (e1) { h3d = null; }
-      if (!h3d || typeof h3d !== "object") {
-        throw new Error("导演台 h3_data 不是合法 JSON —— 先在面板上随便改一项再点推送");
-      }
-      const faceBatch = JSON.parse(localStorage.getItem(facefixBatchKey(chainName)) || "null");
-      if (faceBatch) {
-        if (!faceBatch.complete) {
-          const missing = faceBatch.clips.filter((id) => !faceBatch.done?.[id]);
-          throw new Error("修脸批次还未完成，缺少分段：" + missing.join("、") + "。请打开一采和修脸，重新点击运行全部分段以补跑。");
-        }
-        const stages = castNode.bzStageDetected?.stages || [];
-        const toggles = castNode.properties?.bzStageFlow?.toggles || {};
-        const active = stages.filter((stage) => toggles[stage.id] !== false);
-        if (active.length !== 1 || active[0].order !== 2) {
-          throw new Error("推送修脸批次前，请在拓扑关闭一采、修脸和其他阶段，只启用二采");
-        }
-        h3d.push_facefix_batch = { id: faceBatch.id, clips: faceBatch.clips, takes: faceBatch.done };
-        ui.lanesFlash("本次整片二采读取修脸批次 " + faceBatch.id.slice(0, 8) + "，共 " + faceBatch.clips.length + " 段");
-      }
-      h3d.push_film_latent = true;
-      h3d.cont = { ...(h3d.cont || {}), frames: 0 };
-      h3d.pin_head = 0; h3d.pin_tail = 0;
-      de.inputs["h3_data"] = JSON.stringify(h3d);
-      let back = null;
-      try { back = JSON.parse(de.inputs["h3_data"]); } catch (e2) { back = null; }
-      if (!back || back.push_film_latent !== true) {
-        throw new Error("「整片潜空间」开关没能写进提交数据 —— 已中止，避免白跑一次渲染");
-      }
-      console.log("[推送整片潜空间] 提交数据里的开关已置真（回读核对通过）");
-      /* 反向索引：源节点 id → 吃它的节点 id 列表。 */
-      const consumers = {};
-      for (const nid of Object.keys(out)) {
-        const e = out[nid];
-        for (const k of Object.keys((e && e.inputs) || {})) {
-          const v = e.inputs[k];
-          if (!isRef(v, out)) continue;
-          const src = String(v[0]);
-          (consumers[src] = consumers[src] || []).push(nid);
-        }
-      }
-      /* 直接吃「整片潜空间」口的节点 —— 分两路查，结论完全不同：
-         ① 提交图（out）里谁引用 [导演台, 本口]  → 真正会被执行的
-         ② 画布上谁连了这个口（graph.links）   → 用户以为的
-         两者对不上（②有①无）= 下游被旁路 / 静音，提交图里它压根不存在。
-         以前只查 ①，于是"接了但被旁路" 被错误地报成"还没连出去"。 */
-      const gbyid = {};
-      for (const n of (app.graph._nodes || [])) gbyid[String(n.id)] = n;
-      const graphDown = [];
-      for (const lid of (outputs[slotIdx].links || [])) {
-        const lk = castNode.graph && castNode.graph.links ? castNode.graph.links[lid] : null;
-        if (lk && lk.target_id != null && !graphDown.includes(String(lk.target_id))) {
-          graphDown.push(String(lk.target_id));
-        }
-      }
-      const targets = [];
-      for (const nid of (consumers[castId] || [])) {
-        const ins = (out[nid] && out[nid].inputs) || {};
-        const hit = Object.values(ins).some((v) =>
-          isRef(v, out) && String(v[0]) === castId && Number(v[1]) === slotIdx);
-        if (hit && !targets.includes(nid)) targets.push(nid);
-      }
-      /* 导演台每个口分别被谁吃 —— 出问题时这一行能直接看出是"口接错了"还是
-         "下游没进图"。 */
-      const slotUse = {};
-      for (const nid of Object.keys(out)) {
-        for (const v of Object.values((out[nid] && out[nid].inputs) || {})) {
-          if (!isRef(v, out) || String(v[0]) !== castId) continue;
-          const sl = Number(v[1]);
-          (slotUse[sl] = slotUse[sl] || []).push(nid);
-        }
-      }
-      /* 端口映射直接打出来：下次后端再重排，一眼就能看出前端该跟哪个序号，
-         不用再去翻 RETURN_NAMES 对照「各口被吃」。 */
-      console.log("[推送整片潜空间] 端口映射="
-        + outputs.map((o, i) => i + ":" + (o.name || "?")).join(" "));
-      console.log("[推送整片潜空间] 本口序号=" + slotIdx
-        + "（整片潜空间）一采口序号=" + firstStageSlot + "（潜空间）"
-        + " 画布连线→" + (graphDown.join("/") || "无")
-        + " 提交图下游→" + (targets.join("/") || "无")
-        + " 各口被吃=" + JSON.stringify(slotUse));
-      /* 20261118 自动推送：画布没把「整片潜空间」连出去时不再要求手接 ——
-         找提交图里的互斥选路器，把整片潜空间接进它空着的一路（只动本次提交
-         副本，画布接线不变）。后面既有的选路器剪枝会自动切到这一路并剪掉其余路。 */
-      if (!targets.length) {
-        const routerId = Object.keys(out).find((nid) =>
-          (out[nid] && out[nid].class_type) === "BanZhang_RouteSwitch");
-        if (routerId) {
-          const re = out[routerId];
-          re.inputs = re.inputs || {};
-          let freeKey = null;
-          for (let i = 1; i <= 8; i++) {
-            const k = "input_" + i;
-            if (!isRef(re.inputs[k], out)) { freeKey = k; break; }
-          }
-          if (freeKey) {
-            re.inputs[freeKey] = [castId, slotIdx];
-            targets.push(routerId);
-            console.log("[推送整片潜空间] 画布未连线，自动接入选路器 #" + routerId
-              + " 的 " + freeKey + "（仅本次提交，画布不变）");
-          }
-        }
-      }
-      if (!targets.length) {
-        const nm = graphDown.map((x) => (gbyid[x] ? (gbyid[x].type || x) : x)).join("、");
-        ui.lanesFlash(graphDown.length
-          ? `「整片潜空间」口接的是 ${nm}，但它这次没进提交图 —— 多半被旁路 / 静音了，`
-            + "取消旁路（Ctrl+B）后再点一次"
-          : "「整片潜空间」口还没连出去，且画布上没有互斥选路器可自动接入 —— "
-            + "放一个「🔀 互斥选路器」或把「🧬 整片潜空间」连到下游二采 / 放大节点");
-        return;
-      }
-      /* ---- 先把「一采分支」整片标脏，后面所有闭包都不许碰它 ----
-         一采 = 吃导演台「潜空间」口（单段潜空间，非「整片潜空间」）算出来的
-         那一整条，往下一直到互斥选路器 / 最终保存。上一次推送就是被互斥
-         选路器把这条链整串拉进子图，白跑 32 秒一采、还把段落存档重渲覆盖成
-         新 take。序号由开头按名字查出，绝不写死。 */
-      const FIRST_STAGE_SLOT = firstStageSlot;
-      /* 选路器单独处理（见下）：它会把它吃的那一路上游全部求值，所以既不能
-         顺着它把一采染脏，也不能让"脏"穿过它往下传染二采。 */
-      const SELECTOR_TYPES = ["BanZhang_RouteSwitch"];
-      const isSelector = (nid) => {
-        const nd = gbyid[nid];
-        return !!nd && SELECTOR_TYPES.includes(nd.type);
-      };
-      const dropped = [];
-      const tainted = new Set();
-      {
-        const tq = [];
-        for (const nid of Object.keys(out)) {
-          const ins = (out[nid] && out[nid].inputs) || {};
-          /* 名字与下面剪枝用的 eatsFirst(v) 判据区分开：这里是「这颗节点是否
-             是一采链的种子」，不是同名函数，免得读代码时混淆。 */
-          const isFirstSeed = Object.values(ins).some((v) =>
-            isRef(v, out) && String(v[0]) === castId && Number(v[1]) === FIRST_STAGE_SLOT);
-          if (isFirstSeed) tq.push(nid);
-        }
-        while (tq.length) {
-          const nid = String(tq.shift());
-          if (tainted.has(nid)) continue;
-          tainted.add(nid);
-          for (const c of (consumers[nid] || [])) {
-            if (tainted.has(c) || isSelector(c)) continue;   // 选路器不染，它下游是二采
-            tq.push(c);
-          }
-        }
-      }
-      /* 正向闭包：只从潜空间口往下走，绝不从导演台的正面条件口走（那会拉进一采）。
-         **这里不能跳过一采染色节点** —— 二采链路上常见"合并节点顺带接了一采的
-         东西"，跳过它会把整条脊柱拦腰截断（上次提交里连二采采样器的下游都没了）。
-         染色只用来禁止"往回走"，不用来禁止"往下走"。 */
-      const forward = new Set();
-      const fq = [...targets];
-      while (fq.length) {
-        const nid = String(fq.shift());
-        if (forward.has(nid)) continue;
-        forward.add(nid);
-        for (const c of (consumers[nid] || [])) if (!forward.has(c)) fq.push(c);
-      }
-      if (!forward.size) {
-        throw new Error("沿「整片潜空间」往下走一个能用的节点都没有 —— "
-          + "把「🧬 整片潜空间」接到二采 / 放大节点的 latent 输入");
-      }
-      /* ---- 选路器：这一笔提交里切到「整片潜空间」那一路，其余路剪掉 ----
-         ComfyUI 会把选路器**所有**连着的输入都求值，selected 只决定输出哪一个。
-         所以"一采接路 1、整片潜空间接路 2、用选路器切"这个接法，每次都会把
-         一采整整跑一遍 —— 选路器不是省钱开关。推送的正确语义是：让选路器这次
-         只走整片潜空间，别的那几路（含一采）整条不入图。
-         只动**这一笔提交的副本**，画布上的接线和 selected 都不变。 */
-      for (const nid of [...forward]) {
-        if (!isSelector(nid)) continue;
-        const e = out[nid];
-        if (!e || !e.inputs) continue;
-        const keys = Object.keys(e.inputs).filter((k) => /^input_\d+$/.test(k));
-        /* 优先取直接指着「整片潜空间」口的那一路；否则退而取"不依赖一采"的那一路。 */
-        let keepKey = keys.find((k) => {
-          const v = e.inputs[k];
-          return isRef(v, out) && String(v[0]) === castId && Number(v[1]) === slotIdx;
-        });
-        if (!keepKey) {
-          keepKey = keys.find((k) => {
-            const v = e.inputs[k];
-            return !isRef(v, out) || !tainted.has(String(v[0]));
-          });
-        }
-        if (!keepKey) {
-          throw new Error("选路器 #" + nid + " 上没有一路是「整片潜空间」来的 —— "
-            + "把「🧬 整片潜空间」接到选路器的某一路再点推送");
-        }
-        const want = Math.max(1, Number(keepKey.slice(6)) || 1);
-        for (const k of keys) {
-          if (k === keepKey) continue;
-          if (!isRef(e.inputs[k], out)) continue;
-          delete e.inputs[k];
-          dropped.push(nid + "." + k);
-        }
-        if ("selected" in e.inputs) e.inputs.selected = want;
-        if ("count" in e.inputs && !(Number(e.inputs.count) >= want)) e.inputs.count = want;
-        console.log("[推送整片潜空间] 选路器 #" + nid + " 本次切到第 " + want
-          + " 路（" + keepKey + "），其余路已剪掉");
-      }
-      /* 反向闭包：脊柱（从整片潜空间往下走过的）**全收**，再往上补齐非一采的输入
-         （导演台、二采正负条件、模型、VAE 会自己浮上来）。
-         注意：脊柱上的节点就算"自己也吃着一点一采的东西"（很常见 —— 同一个合并
-         节点两路都接），它仍然是二采链的一环，不能整颗丢；那一路输入由下面统一
-         剪掉。上一版把这种节点当一采分支整颗剔除，结果把出片节点一起干掉了。 */
-      const keep = new Set(forward);
-      const bq = [...forward];
-      while (bq.length) {
-        const nid = String(bq.shift());
-        const e = out[nid];
-        if (!e) continue;
-        for (const k of Object.keys(e.inputs || {})) {
-          const v = e.inputs[k];
-          if (!isRef(v, out)) continue;
-          const src = String(v[0]);
-          if (tainted.has(src) || keep.has(src)) continue;   // 只禁止"往回走进一采"
-          keep.add(src);
-          bq.push(src);
-        }
-      }
-      /* 逐条剪掉两类输入：
-         ① 指向「不在子图里」的上游 —— 留着会让服务端拿一个不存在的上游去解析；
-         ② **直接指着导演台「潜空间」口的输入** —— 上面注释早写了「那一路输入
-            由下面统一剪掉」，但旧实现只剪 ①，而这条的源 (castId) 恰好在 keep
-            里，于是永远剪不掉：脊柱上顺带接了一采 latent 的合并节点会因此被
-            硬断言整笔中止。现在按契约剪掉它，节点若缺必填项报错也直白。
-         （dropped 在上面就声明了，选路器那一步也在往里记。） */
-      const eatsFirst = (v) => isRef(v, out) && String(v[0]) === castId
-        && Number(v[1]) === FIRST_STAGE_SLOT;
-      for (const nid of keep) {
-        const e = out[nid];
-        if (!e || !e.inputs) continue;
-        for (const k of Object.keys(e.inputs)) {
-          const v = e.inputs[k];
-          if (!isRef(v, out)) continue;
-          const src = String(v[0]);
-          if (keep.has(src) && !eatsFirst(v)) continue;
-          delete e.inputs[k];
-          dropped.push(nid + "." + k + (eatsFirst(v) ? "(一采口)" : ""));
-        }
-      }
-      /* 硬断言：剪完之后不该还有一采引用；有就说明剪枝漏了，宁可报错也不许
-         悄悄跑一采。带上节点与口名，别再留一句无头案。 */
-      const stillFirst = [];
-      for (const nid of keep) {
-        const ins = (out[nid] && out[nid].inputs) || {};
-        if (Object.values(ins).some(eatsFirst)) stillFirst.push(nid);
-      }
-      if (stillFirst.length) {
-        throw new Error("子图里还有节点在吃「潜空间」口（#" + FIRST_STAGE_SLOT
-          + "）：" + stillFirst.join("/") + " —— 剪枝没清干净，已中止（不允许偷偷跑一采）");
-      }
-      if (!keep.has(castId)) {
-        throw new Error("下游没吃到导演台输出的 latent —— 支路里找不到「整片潜空间」的来源");
-      }
-      /* 子图必须有 OUTPUT_NODE，否则后端报 "Prompt has no outputs"。
-         **必须只看脊柱（从潜空间口往下走过的节点）**：只看 keep 会被
-         `BanZhang_VRAM_Guard` / `BanZhang_H3MemoryOptimizer` 这类"顺手往界面
-         打一段字"的节点蒙混过关 —— 它们也是 OUTPUT_NODE，但跟出片毫无关系。
-         上一版就因此放过了一个没有解码、没有合并的子图。 */
-      const isOutNode = (nid) =>
-        gbyid[nid]?.constructor?.nodeData?.output_node === true;
-      const hasOutput = [...forward].some((nid) => isOutNode(nid));
-      if (!hasOutput) {
-        const seen = [...forward]
-          .map((x) => (out[x] && out[x].class_type) || gbyid[x]?.type || x).join(" → ");
-        throw new Error("二采这条链末端没有输出节点（走过：" + seen + "）—— "
-          + "把二采采样器的输出接上 VAE 解码 → 视频合并 / 预览 / 保存；"
-          + "若已经接了，检查那串节点是不是被旁路（Ctrl+B）了（内存守卫这类节点不算输出）");
-      }
-      /* 兜底：这条链路如果顺带把「整片」（mp4）口也吃了 —— 同一个视频合并节点
-         两路都接是很常见的接法 —— 那一路在 push_whole 关着时会收到空串，合并
-         直接报错，人会以为是"潜空间口坏了"。不改用户的面板状态，只改**这次
-         提交的副本**：把序列化进去的 h3_data 里 push_whole 置真，导演台这一次
-         顺手把整片也拼出来。代价是几秒磁盘拼接，比一次莫名失败便宜。 */
-      const wholeSlotIdx = outputs.findIndex((o) => {
-        const nm = (o.name || "").toLowerCase().replace(/[\s_]+/g, "");
-        return nm === "整片" || nm === "wholefilm";
-      });
-      if (wholeSlotIdx >= 0) {
-        const eatsWhole = [...keep].some((nid) => {
-          const ins = (out[nid] && out[nid].inputs) || {};
-          return Object.values(ins).some((v) =>
-            isRef(v, out) && String(v[0]) === castId && Number(v[1]) === wholeSlotIdx);
-        });
-        const de = out[castId];
-        if (eatsWhole && de && de.inputs && typeof de.inputs["h3_data"] === "string") {
-          try {
-            const d = JSON.parse(de.inputs["h3_data"] || "{}");
-            if (!d.push_whole) {
-              d.push_whole = true;
-              de.inputs["h3_data"] = JSON.stringify(d);
-              console.log("[推送整片潜空间] 下游顺带用了「整片」口 —— 这次提交里一并打开它");
-            }
-          } catch (e2) {
-            console.warn("[推送整片潜空间] h3_data 解析失败，整片口没顺带打开", e2);
-          }
-        }
-      }
-      const sub = {};
-      for (const nid of keep) if (out[nid]) sub[nid] = out[nid];
-      console.log("[推送整片潜空间] 下游=" + targets.join("/")
-        + " 一采分支 " + tainted.size + " 个已排除");
-      console.log("[推送整片潜空间] 子图=" + Object.keys(sub)
-        .map((nid) => nid + ":" + ((out[nid] && out[nid].class_type) || "?"))
-        .join(" "));
-      if (dropped.length) {
-        console.log("[推送整片潜空间] 剪掉的跨分支输入：" + dropped.join("、"));
-      }
-      /* 只为这一份子图登记推送身份；同时发生的普通提交仍走正常编译。
-         bz_delivery 是载荷级显式标记（B1）：中间层克隆/重建提交对象时
-         WeakSet 凭据会丢，标记跟着载荷走，队列入口仍认得出这是交付。 */
-      const submission = { output: sub, workflow: p.workflow, bz_delivery: "whole_film_latent" };
-      if (ui.castName() !== chainName) throw new Error("工程已切换，请重新推送当前工程");
-      projectStore.markDeliveryPrompt(submission);
-      const res = await api.queuePrompt(0, submission);
-      const id = res && (res.prompt_id || res.promptId);
-      if (!id) throw new Error("服务端未返回任务 ID");
-      ui.stageFlowQueued?.(String(id));
-      const total = (ui.proj && ui.proj() ? ui.proj().shots.length : 0) || 0;
-      ui.lanesFlash(`整片潜空间加工任务已入队（${total} 段），目标 ${targets.length} 个下游节点、`
-        + `共 ${Object.keys(sub).length} 个节点（跳过了 ${tainted.size} 个一采节点）· 任务 ${id}`);
+      await ui.renderAll("continue", "all", { name, stageId: second.id, inputBatch });
     } catch (err) {
-      /* 面板反馈条可能在用户视野外，失败一律再往控制台打一份 —— "点了没反应"
-         是最难查的现象，不能只靠一行会自动消失的提示。 */
-      console.warn("[推送整片潜空间] 失败：", err);
-      ui.lanesFlash("推送整片潜空间失败：" + err.message);
-    } finally {
-      if (btn) {
-        btn.dataset.busy = "";
-        btn.textContent = oldText || "🧬 推送整片潜空间";
-        if (ui.paintSegTools) ui.paintSegTools();
-      }
+      ui.lanesFlash("整片二采失败：" + err.message);
     }
+  }
+
+  async function exportSecondStageFilm(name, count) {
+    return runDelivery(async () => {
+      try {
+        if (ui.castName() !== name) throw new Error("当前工程已切换，请打开原工程导出");
+        if (!(await ui.setStage("s2"))) return;
+        const plan = await chainJSON(planURL(name));
+        if (!plan.ok || plan.stage !== "s2" || plan.at_index !== count
+          || exportNotes(plan, ui.monitor?.isOriginalMuted?.()).length) {
+          throw new Error(plan.message || "时间轴二采成片未齐，请检查档案后导出");
+        }
+        await writeExport(null, plan, name);
+      } catch (err) {
+        ui.lanesFlash("分段二采已结束，导出失败：" + err.message);
+      }
+    });
   }
 
   /* 挂出去：别的块通过 ui.<名> 取。放在最后 —— 等同于原来在这一块
@@ -1064,7 +720,7 @@ export function installReview(ui) {
   Object.assign(ui, {
     chainJSON, exportNotes,
     firstBadIndex, saveFilmMerged, doExport, askExport,
-    pushFilm: (btn) => runDelivery(() => pushFilm(btn)),
-    pushFilmLatent: (btn) => runDelivery(() => pushFilmLatent(btn)),
+    pushFilm: (btn, opts) => runDelivery(() => pushFilm(btn, opts), !!opts?.auto),
+    renderFilmSecondStage, exportSecondStageFilm,
   });
 }

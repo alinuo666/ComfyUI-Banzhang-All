@@ -1,4 +1,5 @@
 import { app } from "../../scripts/app.js";
+import { api } from "../../scripts/api.js";
 
 // ═══════════════════════════════════════════════
 //  显存安全 LoRA 加载器 · 多 LoRA 面板
@@ -27,12 +28,14 @@ const MAX_LORA = 10;
 .bzl-row input[type="checkbox"]{width:14px;height:14px;accent-color:#4a9eff;cursor:pointer;flex-shrink:0;margin:0}
 .bzl-row .bzl-file{flex:1.3;min-width:0;background:#22242a;color:#e8e8e8;border:1px solid #3a3d45;border-radius:5px;padding:2px 5px;font-size:12px;outline:none;cursor:pointer;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:inherit}
 .bzl-row .bzl-file:hover{border-color:#4a9eff}
+.bzl-row .bzl-file.bzl-missing{color:#ffb46a}
 .bzl-pop{position:fixed;z-index:99999;background:#1c1e24;border:1px solid #3a3d45;border-radius:10px;box-shadow:0 12px 40px rgba(0,0,0,.55);overflow:hidden;font-family:'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif}
 .bzl-mask{position:fixed;inset:0;z-index:99998;background:transparent}
 .bzl-filter{width:100%;box-sizing:border-box;background:#22242a;border:none;border-bottom:1px solid #3a3d45;color:#e8e8e8;padding:8px 10px;font-size:12.5px;outline:none}
 .bzl-tree{max-height:280px;overflow:auto;padding:4px 0}
 .bzl-trow{display:flex;align-items:center;gap:6px;padding:5px 10px;font-size:12.5px;color:#dcdcdc;cursor:pointer;white-space:nowrap;overflow:hidden}
 .bzl-trow:hover{background:rgba(255,255,255,.07)}
+.bzl-model-pop .bzl-trow:not(.bzl-dir){white-space:normal;overflow-wrap:anywhere}
 .bzl-trow.bzl-cur{color:#4a9eff}
 .bzl-dir{color:#c8cad0;font-weight:600}
 .bzl-arrow{width:12px;flex-shrink:0;color:#8a8f99}
@@ -51,9 +54,8 @@ const MAX_LORA = 10;
 })();
 
 // ── LoRA 文件清单 ─────────────────────────────
-// 清单来自 LoRA文件 combo 的 options.values（后端 folder_paths 原生填充，
-// 含子目录 + extra_model_paths.yaml 追加目录）。零网络请求、零时序竞态。
-function getLoraList(node) {
+// 旧版服务或请求失败时，仍可使用原生下拉已有的清单。
+function getCachedLoraList(node) {
     const w = node.widgets?.find((x) => x.name === "LoRA文件");
     const values = w?.options?.values;
     return Array.isArray(values) ? values : [];
@@ -61,6 +63,18 @@ function getLoraList(node) {
 
 // Windows 上 os.path.relpath 产出 "\" 分隔符，统一归一化后再分组/显示
 const normPath = (p) => String(p).replace(/\\/g, "/");
+
+async function fetchLoraList(node) {
+    try {
+        const response = await api.fetchApi("/models/loras", { cache: "no-store" });
+        if (!response.ok) throw new Error();
+        const files = await response.json();
+        if (!Array.isArray(files) || !files.every((file) => typeof file === "string")) throw new Error();
+        return { files };
+    } catch {
+        return { files: getCachedLoraList(node), message: "暂时无法刷新模型清单，关闭后重新打开可重试。" };
+    }
+}
 
 // ── 树形选择弹窗（Filter 搜索 + 文件夹树，形式同原生加载器） ──
 let BZL_POP = null;
@@ -81,7 +95,7 @@ function closeTreePopup() {
     }
 }
 
-function openTreePopup(anchor, files, current, onPick, ev) {
+export function openTreePopup(anchor, files, current, onPick, ev, options = {}) {
     closeTreePopup();
 
     // 全屏透明遮罩：点任何空白处必点中遮罩 → 关闭，不依赖事件冒泡
@@ -92,20 +106,26 @@ function openTreePopup(anchor, files, current, onPick, ev) {
     document.body.appendChild(BZL_MASK);
 
     const pop = document.createElement("div");
-    pop.className = "bzl-pop";
+    pop.className = options.wrapFileNames ? "bzl-pop bzl-model-pop" : "bzl-pop";
     const inp = document.createElement("input");
     inp.className = "bzl-filter";
-    inp.placeholder = "Filter list";
+    inp.placeholder = options.placeholder || "Filter list";
+    inp.setAttribute("aria-label", inp.placeholder);
     const tree = document.createElement("div");
     tree.className = "bzl-tree";
-    pop.append(inp, tree);
+    const status = document.createElement("div");
+    status.className = "bzl-empty";
+    status.setAttribute("role", "status");
+    status.textContent = options.loadFiles ? "正在读取 LoRA 清单…" : "";
+    status.hidden = !options.loadFiles;
+    pop.append(inp, status, tree);
     document.body.appendChild(pop);
     BZL_POP = pop;
 
     // 定位：锚点元素下方；rect 退化时用点击坐标兜底；越界收边/上翻
     const place = () => {
         const r = anchor.getBoundingClientRect();
-        const W = Math.max(280, r.width || 280);
+        const W = Math.min(Math.max(280, r.width || 280), Math.max(1, window.innerWidth - 16));
         pop.style.width = W + "px";
         let left = r.left;
         let top = r.bottom + 4;
@@ -138,7 +158,7 @@ function openTreePopup(anchor, files, current, onPick, ev) {
         const d = document.createElement("div");
         d.className = "bzl-trow" + (normPath(f) === normPath(current) ? " bzl-cur" : "");
         d.style.paddingLeft = 10 + depth * 14 + "px";
-        d.textContent = showPath ? normPath(f) : normPath(f).split("/").pop();
+        d.textContent = options.labels?.get(f) || (showPath ? normPath(f) : normPath(f).split("/").pop());
         d.title = normPath(f);
         d.onclick = () => { closeTreePopup(); onPick(f); };
         tree.appendChild(d);
@@ -148,16 +168,18 @@ function openTreePopup(anchor, files, current, onPick, ev) {
         const kw = inp.value.trim().toLowerCase();
         tree.innerHTML = "";
         if (!files.length) {
+            if (!status.hidden) return;
             const e = document.createElement("div");
             e.className = "bzl-empty";
-            e.textContent = "未找到 LoRA 文件：请确认 LoRA 已放入 ComfyUI 的 models/loras 目录";
+            e.textContent = options.emptyMessage || "未找到 LoRA 文件：请确认 LoRA 已放入 ComfyUI 的 models/loras 目录";
             e.style.lineHeight = "1.7";
             tree.appendChild(e);
             return;
         }
         // 搜索模式：平铺全部命中项（同原生 Filter list 行为）
         if (kw) {
-            const hits = files.filter((f) => normPath(f).toLowerCase().includes(kw));
+            const hits = files.filter((f) => normPath(f).toLowerCase().includes(kw) ||
+                options.labels?.get(f)?.toLowerCase().includes(kw));
             hits.forEach((f) => addFileRow(f, 0, true));
             if (!hits.length) {
                 const e = document.createElement("div");
@@ -207,14 +229,28 @@ function openTreePopup(anchor, files, current, onPick, ev) {
     };
 
     inp.oninput = render;
-    inp.onkeydown = (e) => { if (e.key === "Escape") closeTreePopup(); };
+    inp.onkeydown = (e) => {
+        if (e.key === "Escape") {
+            closeTreePopup();
+            anchor.focus();
+        }
+    };
     render();
     inp.focus();
+    options.loadFiles?.().then(({ files: updated, message }) => {
+        if (BZL_POP !== pop || !anchor.isConnected) return;
+        files = updated;
+        if (!message) options.onFilesLoaded?.(updated);
+        status.textContent = message || "";
+        status.hidden = !message;
+        render();
+        place();
+    });
+    return () => { if (BZL_POP === pop) closeTreePopup(); };
 }
 
-function defaultRow(node) {
-    const files = getLoraList(node);
-    return { on: true, file: files.length ? normPath(files[0]) : "", strength: 1.0, note: "" };
+function defaultRow() {
+    return { on: true, file: "", strength: 1.0, note: "" };
 }
 
 function syncConfig(node) {
@@ -226,35 +262,53 @@ function syncConfig(node) {
     if (node.properties) node.properties["banzhang_lora_rows"] = json;
 }
 
-// 从持久化数据恢复面板行。优先级：properties（最可靠）→ widget.value（兜底）。
-// 工作流加载时 configure 与 onNodeCreated(setupPanel) 的先后不保证，
-// 两处都走这里，保证已有配置不会被默认行覆盖。
-function restoreRows(node) {
-    let raw = null;
-    if (node.properties && node.properties["banzhang_lora_rows"]) {
-        raw = node.properties["banzhang_lora_rows"];
-    } else {
-        const cfg = node.widgets?.find((w) => w.name === "LoRA配置");
-        raw = cfg?.value ?? "[]";
-    }
-    let rows = [];
+function parseRows(raw) {
     try {
-        rows = JSON.parse(raw);
-    } catch (e) { /* 旧工作流或脏数据，走默认 */ }
-    if (!Array.isArray(rows)) rows = [];
-    rows = rows.filter((x) => x && typeof x === "object");
-    node._bzRows = rows.length ? rows : [defaultRow(node)];
+        const rows = JSON.parse(raw);
+        return Array.isArray(rows) ? rows.filter((row) => row && typeof row === "object" && !Array.isArray(row)) : null;
+    } catch {
+        return null;
+    }
+}
+
+function restoreRows(node, info) {
+    const named = info.widgets_values_named;
+    const values = info.widgets_values;
+    // 旧版单选的存档顺序为文件、配置、强度。新版同位置的文件值为空（DOM 面板）。
+    const savedRows = parseRows(info.properties?.banzhang_lora_rows);
+    const rows = savedRows ??
+        parseRows(named?.["LoRA配置"]) ??
+        parseRows(Array.isArray(values) ? values[1] : undefined);
+    const file = named?.LoRA文件 ?? (Array.isArray(values) ? values[0] : undefined);
+    const strength = named?.模型强度 ?? (Array.isArray(values) ? values[2] : undefined);
+    const legacyFile = typeof file === "string" ? file.trim() : "";
+    if (!rows?.length && legacyFile && savedRows === null) {
+        const weight = strength === "" || strength == null ? NaN : Number(strength);
+        node._bzRows = [{ on: true, file: normPath(legacyFile), strength: Number.isFinite(weight) ? weight : 1, note: "" }];
+        return;
+    }
+    node._bzRows = rows ?? [defaultRow()];
+}
+
+function updateFileButton(button, file, paths) {
+    const path = file ? normPath(file) : "";
+    const missing = !!path && paths && !paths.has(path);
+    button.dataset.loraPath = path;
+    button.classList.toggle("bzl-missing", !!missing);
+    button.textContent = missing ? "文件缺失 · " + path.split("/").pop() :
+        path ? path.split("/").pop() : "（选择 LoRA）";
+    button.title = missing ? path + "\n请重新选择本机的 LoRA 文件。" : path || "选择 LoRA";
 }
 
 // ── 行构建 ────────────────────────────────────
 function buildRow(node, row, index) {
     const div = document.createElement("div");
-    div.className = "bzl-row" + (row.on ? "" : " bzl-off");
+    div.className = "bzl-row" + (row.on === false ? " bzl-off" : "");
 
     // 最左：启用勾选
     const cb = document.createElement("input");
     cb.type = "checkbox";
-    cb.checked = !!row.on;
+    cb.checked = row.on !== false;
     cb.title = "勾选启用 / 取消禁用该 LoRA";
     cb.onchange = () => {
         row.on = cb.checked;
@@ -266,23 +320,23 @@ function buildRow(node, row, index) {
     const fileBtn = document.createElement("button");
     fileBtn.type = "button";
     fileBtn.className = "bzl-file";
-    const setName = (v) => {
-        fileBtn.textContent = v ? normPath(v).split("/").pop() : "（未选择 LoRA）";
-        fileBtn.title = v || "未选择";
-    };
-    if (!row.file) {
-        const files = getLoraList(node);
-        if (files.length) row.file = normPath(files[0]);
-    }
-    setName(row.file);
+    updateFileButton(fileBtn, row.file, node._bzLoraPaths);
     fileBtn.onclick = (e) => {
         e.stopPropagation();
-        openTreePopup(fileBtn, getLoraList(node), row.file, (v) => {
+        openTreePopup(fileBtn, [], row.file, (v) => {
             // 统一存 "/"：Windows 清单里的 "\" 只留在显示层，不进配置
             row.file = normPath(v);
-            setName(row.file);
+            updateFileButton(fileBtn, row.file, node._bzLoraPaths);
             syncConfig(node);
-        }, e);
+        }, e, {
+            loadFiles: () => fetchLoraList(node),
+            onFilesLoaded: (files) => {
+                node._bzLoraPaths = new Set(files.map(normPath));
+                for (const button of node._bzWrap.querySelectorAll(".bzl-file")) {
+                    updateFileButton(button, button.dataset.loraPath, node._bzLoraPaths);
+                }
+            },
+        });
     };
 
     // 强度（无上下限，负数为反向）
@@ -347,7 +401,7 @@ function rebuildPanel(node) {
         add.textContent = "＋ 添加 LoRA";
         add.onclick = (e) => {
             e.stopPropagation();
-            node._bzRows.push(defaultRow(node));
+            node._bzRows.push(defaultRow());
             rebuildPanel(node);
             syncConfig(node);
         };
@@ -399,7 +453,7 @@ function ensureHiddenWidgets(node) {
     }
 }
 
-// LoRA文件 是 combo widget（不是端口）：隐藏 UI，仅作面板文件清单来源。
+// LoRA文件 是旧版 combo。保留其清单作为刷新失败时的后备。
 // serialize=false 使其不进 prompt（面板用 LoRA配置 传值）、不进工作流存档。
 function detachLoraPort(node) {
     const lora = node.widgets?.find((x) => x.name === "LoRA文件");
@@ -416,7 +470,7 @@ function setupPanel(node) {
     ensureHiddenWidgets(node);
     detachLoraPort(node);
 
-    restoreRows(node); // 已有配置优先，避免加载时被默认行覆盖
+    node._bzRows ??= [defaultRow()];
     node._bzHeight = 90; // 初始值，rebuildPanel 会按行数重算
 
     const wrap = document.createElement("div");
@@ -463,7 +517,7 @@ app.registerExtension({
             // configure 可能早于 onNodeCreated（widget 尚未创建），先确保 widget 存在
             ensureHiddenWidgets(this);
             detachLoraPort(this);
-            restoreRows(this);
+            restoreRows(this, info);
             if (this._bzWrap) rebuildPanel(this);
             syncConfig(this);
             return r;

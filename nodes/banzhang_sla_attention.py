@@ -40,9 +40,77 @@ _PRESETS = {
 SLA_PRESETS = _PRESETS
 _DEFAULT_PRESET = "⚖️ 均衡推荐（省85%·稳速）"
 
+# 每档为（精确计算的块比例，保留完整注意力的末尾步数）。
+_SPARK_PRESETS = {
+    "🛡️ Spark 稳画质（首尾保护）": (0.30, 1),
+    "⚖️ Spark 均衡（推荐）": (0.20, 0),
+    "⚡ Spark 极速（预览）": (0.15, 0),
+}
+H3_ACCEL_PRESETS = [*_PRESETS, *_SPARK_PRESETS]
+H3_ACCEL_TOOLTIP = (
+    "· Spark 稳画质：30% 的块精确计算，首尾各保留 1 步完整注意力，优先保细节。\n"
+    "· Spark 均衡：20% 的块精确计算，首步保留完整注意力，建议从这档开始。\n"
+    "· Spark 极速：15% 的块精确计算，首步保留完整注意力，适合预览。\n"
+    "· Spark 三档均保护参考和音频，1～2 步精修、短序列自动用完整注意力。\n"
+    "· 无 Spark 前缀的档位沿用 SLA；SLA「全程狂飙」也会加速短步数。"
+)
+
+
+def apply_h3_accel_preset(model, preset_name):
+    """由现有下拉框选择一种加速方式，兼容保存过的 SLA 档位。"""
+    if preset_name in _SPARK_PRESETS:
+        return _apply_spark_preset(model, preset_name)
+    if preset_name and preset_name != SLA_PRESET_OFF:
+        return apply_sla_preset(model, preset_name)
+    return model
+
+
+def _apply_spark_preset(model, preset_name):
+    try:
+        from comfy_extras import nodes_sparse_attention as native
+        from comfy.patcher_extension import CallbacksMP, WrappersMP
+        if "spark_attn" not in native.SparseAttnPatch.__init__.__code__.co_varnames:
+            raise ImportError("当前原生稀疏注意力未提供 Spark")
+    except (ImportError, AttributeError) as exc:
+        raise RuntimeError("Spark 档需要带原生 Spark-Attn 的 ComfyUI（如 v0.48.0）。") from exc
+
+    from ..sla.patch import _resolve_sigma_step
+
+    diffusion = model.get_model_object("diffusion_model")
+    if not isinstance(diffusion, native.MiniMaxH3Model):
+        raise ValueError("Spark 档需要连接原生 MiniMax H3 模型。")
+    keep_ratio, last_dense = _SPARK_PRESETS[preset_name]
+    key = "banzhang_h3_spark"
+
+    class SparkPatch(native.SparseAttnPatch):
+        def dense_reason(self, transformer_options, tokens, block_index):
+            if transformer_options.get(key, True):
+                return "班长 Spark 档保留完整注意力"
+            return super().dense_reason(transformer_options, tokens, block_index)
+
+    def protect_steps(executor, x, timestep, context, transformer_options=None, **kwargs):
+        options = (transformer_options or {}).copy()
+        step, count, _ = _resolve_sigma_step(options)
+        options[key] = step is None or count <= 2 or step == 1 or step > count - last_dense
+        return executor(x, timestep, context, transformer_options=options, **kwargs)
+
+    # 只接原生 H3 分片路径。完整注意力继续使用当前 MODEL 选定的后端。
+    patch = SparkPatch(tau=1.3, topk_ratio=keep_ratio, vsa=False, spark_attn=True,
+                       sigma_start=float("inf"), sigma_end=0.0, min_tokens=12288,
+                       dense_blocks=set(), sink_conditioning="exact_kv_and_rows",
+                       extra_tokens=0, verbose=False)
+    for index, block in enumerate(diffusion.blocks):
+        model.set_model_patch_replace(native.make_h3_block_patch(block, index, patch),
+                                      "dit", "double_block", index)
+    model.remove_wrappers_with_key(WrappersMP.DIFFUSION_MODEL, key)
+    model.add_wrapper_with_key(WrappersMP.DIFFUSION_MODEL, key, protect_steps)
+    model.add_callback_with_key(CallbacksMP.ON_CLEANUP, key, lambda _: patch.reset())
+    log.info("[班长Spark] %s，精确块 %.0f%%，1～2 步精修使用完整注意力。", preset_name, keep_ratio * 100)
+    return model
+
 
 def apply_sla_preset(model, preset_name=_DEFAULT_PRESET):
-    """按预设档位给 H3 模型挂上 SLA 加速（供独立节点与 H3 显存优化节点共用）。"""
+    """按原有预设给 H3 模型挂上 SLA 加速。"""
     sparsity, first_steps, last_steps, fixed_topk, min_steps = _PRESETS.get(
         preset_name, _PRESETS[_DEFAULT_PRESET]
     )

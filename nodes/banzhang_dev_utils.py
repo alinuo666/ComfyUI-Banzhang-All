@@ -66,9 +66,9 @@ class ExecutionProfiler:
 
     MAX_SESSIONS = 8  # 最多保留的会话数，防止长期运行内存持续增长
 
-    def __init__(self):
-        self.sessions = {}  # prompt_id -> {"total_start", "nodes_start", "nodes_vram"}
-        self._order = []  # 会话进入顺序，用于淘汰最旧的
+    def __init__(self, sessions, order):
+        self.sessions = sessions
+        self._order = order
 
     def reset(self, prompt_id):
         self.sessions[prompt_id] = {
@@ -150,8 +150,9 @@ def format_vram(num_bytes):
     return f"{value:.1f}TB"
 
 
-# 初始化全局实例
-profiler = ExecutionProfiler()
+# 热重载会替换本节点模块。已开始的节点可能由旧钩子结算，
+# 所以新旧钩子共用 ComfyUI 服务模块里的计时账本，各自使用当前代码。
+profiler = ExecutionProfiler(*vars(server).setdefault("_banzhang_execution_timing", ({}, [])))
 
 
 def _handle_execute_completion(class_type, prompt_id, server_obj, unique_id):

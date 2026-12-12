@@ -526,8 +526,8 @@ export function installMonitor(ui) {
     /* 段级动作的唯一实现已抽到 ui.segAction（见上）。导演台隐藏了段块内那排
        按钮，这里留着接口只是为了共享组件的其他宿主仍能用原来的段内交互。 */
     onSegAction: (kind, c) => ui.segAction(kind, c),
-    /* ✂ 只切选中音轨的音频块（20261109）：段级分割整体下架，切点用
-       全片连播帧，由音频轴落库、后端重切驱动。 */
+    /* ✂ 选中音轨时只切该轨音频块（20261109 语义）：切点用全片连播帧，
+       由音频轴落库、后端重切驱动。没选音轨时走 onSplitAt 拆视频段。 */
     onAudioCutAt: (hit) => {
       if (ui.run) return;
       const m = ui.monitor;
@@ -535,17 +535,18 @@ export function installMonitor(ui) {
         : { ok: false, 提示: "时间轴还没就绪" };
       if (r && r.提示) ui.lanesFlash(r.提示);
     },
-    /* 选中轨变化 → ✂ 按钮可用态。宿主只认这一条回调，不自己猜状态。 */
+    /* 选中轨变化 → ✂ 切换语义（20261211 双模式）：选中＝切音频块，
+       没选中＝拆视频段。可用态只由 paintRenderRow（没段 / 渲染中）决定。 */
     onAudioSelectChange: (has) => {
       if (!btnCut) return;
-      btnCut.disabled = !has;
-      btnCut.style.opacity = has ? "" : ".45";
-      btnCut.style.cursor = has ? "" : "not-allowed";
       btnCut.title = has
         ? "裁切选中音轨：在段块上想切开的位置点一下（只切音频，不拆段）"
-        : "先点一下要裁剪的音轨，选中后才能裁切";
-      if (!has && ui.cutMode) setCutMode(false);
+        : "没选音轨：裁切＝拆视频段 —— 在段块上点一下拆成两段，后段自动续接前段";
     },
+    /* 双模式剃刀的视频拆段判定 / 执行（20261211 恢复段级分割入口）。
+       坐标换算：连播帧 → 段自身帧（含段首承接重叠）＝ f - clip_from + trim_frames。 */
+    canSplitAt: (hit) => splitProbe(hit).ok,
+    onSplitAt: (hit) => { doSplitAt(hit); },
   });
   /* —— 阶段 3 / 断链音频修复：接缝改完按新净长重切驱动音频 ——
      「取消接续」会让本段净长从「全长 - trim」变回全长，但 bzsa.driver 里的
@@ -844,33 +845,61 @@ export function installMonitor(ui) {
     ui.addShot 本身保留 —— 空态 CTA 还在用它。 */
 
   /* —— 编辑组：只剩裁切剃刀 —— */
-  /* —— 裁切剃刀（20261014）：剪辑软件式"点哪切哪" ——
-     点一下进裁切模式（时间轴鼠标变剃刀、出现吸附竖线），在段块上点一下即切
-     两段；再点一次该按钮或按 Esc 退出；开始渲染自动退出。 */
+  /* —— 裁切剃刀（20261014 / 20261211 双模式）：剪辑软件式"点哪切哪" ——
+     点一下进裁切模式（时间轴鼠标变剃刀、出现吸附竖线），在段块上点一下：
+     选中音轨时切该轨音频块；没选音轨时把视频段拆成两段（后段续接前段）。
+     再点一次该按钮或按 Esc 退出；开始渲染自动退出。 */
+  /* 拆段可行性：与 splitShotAt 同口径（吸附 17k+5、两段净长各留 ≥5 帧）。
+     前段净长 = a - 段首承接 t0（a 是段自身总帧切点），后段净长 = N - a。 */
+  function splitProbe(hit) {
+    if (!hit) return { ok: false, i: -1, t0: 0 };
+    const p = ui.proj();
+    const i = p.shots.findIndex((s) => s && String(s.clip || "") === String(hit.clipId));
+    if (i < 0) return { ok: false, i: -1, t0: 0 };
+    const row = ui.monitor && ui.monitor.clipRowOf ? ui.monitor.clipRowOf(hit.clipId) : null;
+    const t0 = Math.max(0, Number(row && row.trim_frames) || 0);
+    const own = p.shots[i].state || {};
+    const N = ui.snapGuideFrames(Number(own.length) || 0);
+    const a = ui.snapGuideFrames(Math.round(Number(hit.globalFrame) - Number(hit.from) + t0));
+    return { ok: (a - t0) >= 5 && (N - a) >= 5, i, a, N, t0 };
+  }
+  async function doSplitAt(hit) {
+    if (ui.run) return;
+    const pr = splitProbe(hit);
+    if (pr.i < 0) { ui.lanesFlash("这一段不在工程里 —— 先右键认领再拆"); return; }
+    if (!pr.ok) { ui.lanesFlash("这里不能拆 —— 切点吸附后两段净长都得留够 5 帧"); return; }
+    const n0 = ui.proj().shots.length;
+    const at = Math.round(Number(hit.globalFrame) - Number(hit.from) + pr.t0);
+    await ui.splitShotAt(pr.i, at);
+    /* 段长变了驱动音频必须跟着重切（11-09 下架拆段的根因就是声画脱节）；
+       渲染前 flushDriverReslice 还会再收口一次。拆失败（段数没变）不白发请求。 */
+    if (ui.proj().shots.length > n0) scheduleDriverReslice();
+  }
   function setCutMode(on) {
     on = !!on && !ui.run;
-    if (on && !(ui.monitor && ui.monitor.hasAudioTrack && ui.monitor.hasAudioTrack())) {
-      ui.lanesFlash("先点一下要裁剪的音轨，选中后才能裁切");
-      return;
-    }
     if (ui.cutMode === on) return;
+    const audio = !!(ui.monitor && ui.monitor.hasAudioTrack && ui.monitor.hasAudioTrack());
     ui.cutMode = on;
     btnCut.classList.toggle("active", on);
     btnCut.textContent = on ? "✂ 裁切中" : "✂ 裁切";
     btnCut.title = on
-      ? "裁切模式已开：在段块上想切开的位置点一下，只切选中音轨的音频；再点本按钮或按 Esc 退出"
-      : "裁切选中音轨：点一下进入模式，再在段块上点想切开的位置（不拆段）";
+      ? (audio
+        ? "裁切模式已开：在段块上想切开的位置点一下，只切选中音轨的音频；再点本按钮或按 Esc 退出"
+        : "裁切模式已开：在段块上点一下，把视频段拆成两段（后段自动续接）；再点本按钮或按 Esc 退出")
+      : (audio
+        ? "裁切选中音轨：点一下进入模式，再在段块上点想切开的位置（不拆段）"
+        : "没选音轨：裁切＝拆视频段 —— 点一下进入模式，再在段块上点想拆开的位置");
     try { ui.monitor && ui.monitor.setCutMode && ui.monitor.setCutMode(on); }
     catch (e) { console.warn("[H3 Studio] 裁切模式切换失败：", e); }
-    if (on) ui.lanesFlash("裁切模式：在段块上点一下，切开选中音轨的音频；Esc 退出");
+    if (on) ui.lanesFlash(audio
+      ? "裁切模式：在段块上点一下，切开选中音轨的音频；Esc 退出"
+      : "裁切模式：在段块上点一下，把视频段拆成两段（后段续接前段）；Esc 退出");
   }
   ui.setCutMode = setCutMode;
   btnCut = laneBtn("✂ 裁切", "gcast-btn gcast-cut-btn",
-    "先点一下要裁剪的音轨，选中后才能裁切",
+    "点一下进入裁切：选中音轨时切音频块；没选音轨时把视频段拆成两段",
     () => setCutMode(!ui.cutMode));
   btnCut.disabled = true;
-  btnCut.style.opacity = ".45";
-  btnCut.style.cursor = "not-allowed";
   /* Esc 退出裁切（捕获：避免画布快捷键同时响应）。 */
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && ui.cutMode) { e.stopPropagation(); setCutMode(false); }
@@ -1106,11 +1135,11 @@ export function installMonitor(ui) {
   };
   lanesTools.append(btnPushFilm);
 
-  const btnPushFilmLatent = el("button", "gcast-btn gcast-export-btn", "🧬 推送整片潜空间");
+  const btnPushFilmLatent = el("button", "gcast-btn gcast-export-btn", "🎬 整片二采");
   btnPushFilmLatent.type = "button";
   btnPushFilmLatent.onclick = (e) => {
     e.stopPropagation();
-    void ui.pushFilmLatent(btnPushFilmLatent);
+    void ui.renderFilmSecondStage();
   };
   lanesTools.append(btnPushFilmLatent);
 
@@ -1175,9 +1204,12 @@ export function installMonitor(ui) {
         + "（只加载模型、不采样；视频合并直接采用，不重新编码）";
     btnPushFilmLatent.disabled = !n || busy || btnPushFilmLatent.dataset.busy === "1";
     btnPushFilmLatent.title = !n ? "请先添加一些分段"
-      : "读取各段已存档的潜空间，拼成整片后送给下游重绘";
-    /* 裁切剃刀：没段 / 渲染中都禁用（跟其它编辑按钮一致）。 */
+      : "使用各段已归档的一采，按导演台续接关系依次二采，最后导出成片";
+    /* 裁切剃刀：没段 / 渲染中都禁用（跟其它编辑按钮一致）；双模式语义见 setCutMode。 */
     btnCut.disabled = !n || busy;
+    if (btnCut.disabled) {
+      btnCut.title = !n ? "请先添加一些分段" : "渲染中不能裁切";
+    }
     /* 20261107：取消接续按钮的 disabled 也依赖 busy，但通用重绘入口不一定
        每轮都走到 paintSegTools；这里补一次，保证两排按钮状态始终一致。 */
     try { ui.paintUnlinkAllBtn && ui.paintUnlinkAllBtn(); } catch (_) { /* 尚未装载 */ }

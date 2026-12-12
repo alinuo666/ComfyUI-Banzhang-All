@@ -118,6 +118,7 @@ from ..core.csglide_assets import hd_upgraded as _hd_upgraded
 # 内置调度器（bong_tangent / beta57）：选项只取「真的能算」的集合，
 # 未知名字由 resolve 回退 —— 见 banzhang_schedulers 里 20261101 的说明。
 from ..core import banzhang_schedulers as _bz_sched
+from ..core.h3_lbh_upscale_2d import LBHVideoUpscaler2D, upscale_video_2d
 
 # 自定义参数类型（legacy 直接使用类型名字符串）
 H3_UPSCALE_PARAM = "H3_UPSCALE_PARAM"
@@ -691,13 +692,14 @@ def load_model(name, device):
     raw_sd = _load_raw_sd(path)
     up_sd = _extract_upscaler_sd(raw_sd)
     del raw_sd
+    conv_2d = up_sd.get("resizer.conv_in.weight")
+    is_lbh_2d = conv_2d is not None and conv_2d.ndim == 4
     native = _sd_native_dtype(up_sd)
     # 混合精度 ckpt 一个字节都不能统一 cast（见 _is_mixed_dtype），保持原生；
     # 单一精度的才按 ComfyUI 全局策略降精度省显存。
     mixed = _is_mixed_dtype(up_sd)
-    compute_dtype = _resolve_compute_dtype(native, device)
+    compute_dtype = torch.float32 if is_lbh_2d and device.type == "cpu" else _resolve_compute_dtype(native, device)
     dtype = native if mixed else compute_dtype
-    cfg = _detect_arch(up_sd)
     if not mixed:
         # 在 CPU 上按需原地转换单精度权重，不保留旧 state_dict 副本
         for k in list(up_sd.keys()):
@@ -708,12 +710,21 @@ def load_model(name, device):
     # 避免先分配 ~2.6GB 的 FP32 临时空权重再拷贝（RAM 峰值立省一半以上），
     # 同时保留混合精度 ckpt 每个张量各自的 dtype。
     with torch.device("meta"):
-        model = LatentResizer3D(
-            in_channels=cfg["in_channels"], in_blocks=cfg["in_blocks"], out_blocks=cfg["out_blocks"],
-            channels=cfg["channels"], dropout=cfg["dropout"], attn=cfg["attn"],
-            temporal_every=cfg["temporal_every"], temporal_kernel=cfg["temporal_kernel"],
-        )
-    model.load_state_dict(up_sd, strict=True, assign=True)
+        if is_lbh_2d:
+            model = LBHVideoUpscaler2D(up_sd)
+        else:
+            cfg = _detect_arch(up_sd)
+            model = LatentResizer3D(
+                in_channels=cfg["in_channels"], in_blocks=cfg["in_blocks"], out_blocks=cfg["out_blocks"],
+                channels=cfg["channels"], dropout=cfg["dropout"], attn=cfg["attn"],
+                temporal_every=cfg["temporal_every"], temporal_kernel=cfg["temporal_kernel"],
+            )
+    try:
+        model.load_state_dict(up_sd, strict=True, assign=True)
+    except RuntimeError as exc:
+        if not is_lbh_2d:
+            raise
+        raise RuntimeError(f"无法加载 LBH 2D 放大权重「{name}」，请确认是 LBH 2D Conv v1。") from exc
     del up_sd
     gc.collect()
     # 关键：保持原始权重在 CPU（offload_device），绝不在包 CoreModelPatcher 之前
@@ -730,7 +741,8 @@ def load_model(name, device):
         model, load_device=load_dev, offload_device=torch.device("cpu"),
         size=sum(p.numel() * p.element_size() for p in model.parameters()))
     _cache_put(cache_key, patcher)
-    print(f"[H3放大] 已加载放大模型：{name} | 计算精度：{compute_dtype}"
+    arch = "LBH 2D" if is_lbh_2d else "3D"
+    print(f"[H3放大] 已加载放大模型：{name} | 网络：{arch} | 计算精度：{compute_dtype}"
           f"（权重原生 {native}"
           f"{'｜混合精度 ckpt，保持各张量原生精度' if mixed else '，已按 ComfyUI 全局精度策略对齐'}）| "
           f"参数量：{sum(p.numel() for p in model.parameters()):,} | "
@@ -828,6 +840,25 @@ def _run_upscale(video, param, out_device=None):
     # 按已解析的计算精度跑（见 _resolve_compute_dtype）
     compute_dtype = getattr(model, "_bz_compute_dtype", None) or next(model.parameters()).dtype
     calc_dev = patcher.load_device if dev.type == "cuda" else dev
+    if isinstance(model, LBHVideoUpscaler2D):
+        target_dev = orig_device if out_device is None else out_device
+        mean, std = _make_norm_tensors(calc_dev, compute_dtype)
+        chunk = 32
+        if calc_dev.type == "cuda":
+            free = comfy.model_management.get_free_memory(calc_dev)
+            # 同时留出卷积工作区。时间上下文是感受野要求，显存紧张时只缩短块的有效部分。
+            bytes_per_frame = b * model.channels * h_out * w_out * compute_dtype.itemsize * 6
+            chunk = max(1, min(chunk, int(free * 0.65) // bytes_per_frame - 2 * model.context))
+        print(f"[H3放大] LBH 2D | 锐度 1 | 每块 {chunk} 个潜空间帧，单侧上下文 {model.context}")
+        try:
+            with torch.inference_mode():
+                return upscale_video_2d(model, video, (h_out, w_out), mean, std, chunk, target_dev)
+        finally:
+            if force_unload:
+                _release_patcher(patcher)
+            if calc_dev.type == "cuda":
+                comfy.model_management.soft_empty_cache()
+
     if dev.type == "cuda":
         # 峰值 ≈ 权重 + 单块激活：整条输入 / 输出 latent 留在内存，峰值与片长解耦。
         _w_bytes = sum(p.numel() * p.element_size() for p in model.parameters())
@@ -1036,8 +1067,8 @@ class BanZhang_MMH3_UpscaleParams:
             "required": {
                 # ---- 放大 ----
                 "放大模型": (scan_models(), {"tooltip":
-                                                   "latent_upscale_models 目录下的 H3 放大模型（神经网络放大，"
-                                                   "底图含真实高频、无插值伪影）。\n"
+                                                   "latent_upscale_models 目录下的 H3 放大模型。"
+                                                   "自动识别原有 3D 权重与 LBH 2D Conv v1 权重，2D 使用上游默认锐度 1。\n"
                                                    "2026-11-08 起下拉只列真实模型文件：⚡ 免模型插值档已移除，"
                                                    "不再作为可选放大方式。\n"
                                                    "老工程里若仍存着 ⚡ 标签，运行时按历史方式兼容执行，"
@@ -3074,8 +3105,7 @@ class BanZhang_MMH3_Upscale:
 
         # 2. 分块规划：时间分块（外层，可选）与空间分块（内层，可选）彼此独立。
         #    两者都连时先切时间、每段内再切空间；只连一个就只切那一维。
-        #    注意：放大在切块之前按整条完成——放大器是 3D 的，时间感受野
-        #    比单个时间块还长，按块放大会让每块边缘都被填充污染。
+        #    放大先用自身的时间感受野处理整条，再划分重绘窗口，避免在窗口边缘重复填充。
         temporal_windows = None
         if 时间分块参数 is not None:
             temporal_windows, _ov = _h3_temporal_windows(

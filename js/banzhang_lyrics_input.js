@@ -15,6 +15,16 @@ const NODE_NAME = "BanZhang_LyricsInput";
 const W_TEXT = "📝 歌词文本";
 const OLD_PIN_CN = "📌 固定编辑";   // 旧版 combo 存档兼容
 
+function removeUnusedWidgetSockets(node) {
+    for (let i = (node.inputs?.length ?? 0) - 1; i >= 0; i--) {
+        const slot = node.inputs[i];
+        const name = slot.widget?.name ?? slot.name;
+        if (slot.link == null && (name === W_TEXT || name === "pinned")) {
+            node.removeInput(i);
+        }
+    }
+}
+
 /* ---------------- 通用辅助 ---------------- */
 
 // 铁律第 4 节：隐藏 / 显示原生 widget 的唯一合法写法（旧 litegraph 与 v2 双通道，保存原值以便还原）
@@ -98,6 +108,8 @@ app.registerExtension({
         nodeType.prototype.onNodeCreated = function () {
             onCreated?.apply(this, arguments);
             const node = this;
+            // Widget 本身照常保存；空的控件插口会抢占「传入文本」的拖线命中。
+            removeUnusedWidgetSockets(node);
 
             const wText = node.widgets?.find((w) => w.name === W_TEXT);
             const wPinned = node.widgets?.find((w) => w.name === "pinned");
@@ -155,6 +167,8 @@ app.registerExtension({
         nodeType.prototype.configure = function () {
             onConfigure?.apply(this, arguments);
             const node = this;
+            // 旧存档可能带控件插口。先等宿主按名称对齐旧连线，再用原生方法移除空口。
+            queueMicrotask(() => removeUnusedWidgetSockets(node));
             const redo = () => { normalizePinned(node); apply(node); };
             requestAnimationFrame(redo);
             setTimeout(redo, 60);

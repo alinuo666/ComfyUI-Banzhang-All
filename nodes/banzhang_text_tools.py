@@ -7,6 +7,7 @@
 import os
 import re
 import json
+import math
 from datetime import datetime
 import difflib
 
@@ -57,20 +58,26 @@ _FIELD_LINE_MARKERS = (
 _FIELD_NAME_VALID = re.compile(
     r"^(?:[A-Z0-9_]{1,24}|[\u4e00-\u9fa5][\u4e00-\u9fa5A-Za-z0-9_]{0,11})$"
 )
+_FIELD_TYPES = ("STRING", "INT", "FLOAT", "BOOLEAN")
+_FIELD_TYPE_SUFFIX = re.compile(r"[：:]\s*(" + "|".join(_FIELD_TYPES) + r")\s*$", re.IGNORECASE)
 
 
 def _parse_field_spec_lines(field_spec):
     """
-    解析「输出字段清单」，返回 (合法字段名列表, 被丢弃行数)。
+    解析「输出字段清单」，返回 (按顺序排列的字段类型映射, 被丢弃行数)。
     - 每行只允许一个字段名；误粘整段包裹符模板时自动提取其中字段名；
     - 归一化后仍不合法(含符号/整句正文)的行丢弃，由前端/预览提示。
     """
-    names = []
+    fields = {}
     dropped = 0
     for raw_line in str(field_spec or "").split("\n"):
         line = raw_line.strip()
         if not line:
             continue
+        suffix = _FIELD_TYPE_SUFFIX.search(line)
+        field_type = suffix.group(1).upper() if suffix else "STRING"
+        if suffix:
+            line = line[:suffix.start()].strip()
         token = line
         for marker in _FIELD_LINE_MARKERS:
             match = marker.search(line)
@@ -79,11 +86,26 @@ def _parse_field_spec_lines(field_spec):
                 break
         name = _normalize_field_name(token)
         if _FIELD_NAME_VALID.match(name):
-            if name not in names:
-                names.append(name)
+            fields.setdefault(name, field_type)
         else:
             dropped += 1
-    return names, dropped
+    return fields, dropped
+
+
+def _convert_wrapped_value(text, field_type):
+    if field_type == "INT":
+        return int(text)
+    if field_type == "FLOAT":
+        number = float(text)
+        if math.isfinite(number):
+            return number
+    if field_type == "BOOLEAN":
+        boolean = text.strip().lower()
+        if boolean in ("true", "1", "是", "开"):
+            return True
+        if boolean in ("false", "0", "否", "关"):
+            return False
+    raise ValueError(f"应为有效的 {field_type} 值")
 
 
 def _is_placeholder(value):
@@ -774,7 +796,7 @@ class BanZhang_WrapperParser:
     """
     🔌 班长-万能包裹符解析器 (V8.1)
     单份记录 → 每个字段端口一个值；多份记录 → 每个端口输出对齐批次(list)。
-    缺失字段自动兜底为空串并在预览中告警，节点永不报错中断。
+    普通字段缺失时输出空串；指定类型的字段无效时跳过该值，原因显示在预览中。
     """
 
     MAX_PORTS = 24  # 动态端口上限(静态 RETURN_TYPES 长度，受 ComfyUI 校验机制约束)
@@ -800,7 +822,7 @@ class BanZhang_WrapperParser:
                 }),
                 "输出字段清单(每行一个,留空=自动)": ("STRING", {
                     "default": "", "multiline": True,
-                    "tooltip": "高级：每行只填一个字段名(如 STYLE)，强制端口顺序；留空则自动解析正文，勿把正文/模板粘进此处",
+                    "tooltip": "每行一个字段，可追加 :FLOAT、:INT、:BOOLEAN 或 :STRING，如 DURATION:FLOAT。未声明类型的字段输出文本；留空则自动识别文本字段。",
                 }),
                 "去除首尾空格": ("BOOLEAN", {"default": True}),
                 "占位符自动置空": ("BOOLEAN", {
@@ -812,7 +834,8 @@ class BanZhang_WrapperParser:
             }
         }
 
-    RETURN_TYPES = tuple(["STRING"] * MAX_PORTS) + ("STRING", "INT", "STRING")
+    # V1 每个槽的静态声明共同支持标量类型。画布和具体值按节点自己的字段清单确定。
+    RETURN_TYPES = (",".join(_FIELD_TYPES),) * MAX_PORTS + ("STRING", "INT", "STRING")
     RETURN_NAMES = tuple(f"字段 {i+1}" for i in range(MAX_PORTS)) + (
         "📦 全部字段(JSON)", "🔢 记录数", "📄 解析预览",
     )
@@ -838,13 +861,14 @@ class BanZhang_WrapperParser:
 
         # 输出字段：用户清单优先(容错解析)，否则用自动解析顺序
         specified, spec_dropped = _parse_field_spec_lines(field_spec)
-        field_names = (specified if specified else auto_order)[: self.MAX_PORTS]
+        field_names = (list(specified) if specified else auto_order)[: self.MAX_PORTS]
 
         warnings = []
         if spec_dropped:
-            warnings.append(f"⚠️ 字段清单 {spec_dropped} 行不是合法字段名，已忽略（每行只填字段名，勿粘正文）")
+            warnings.append(f"⚠️ 字段清单 {spec_dropped} 行的字段名或类型无效，已忽略")
         port_lists = []
         for fname in field_names:
+            field_type = specified.get(fname, "STRING")
             values = []
             for r_idx, record in enumerate(records):
                 raw_value = record.get(fname, "")
@@ -853,7 +877,20 @@ class BanZhang_WrapperParser:
                 elif blank_placeholder and _is_placeholder(raw_value):
                     warnings.append(f"⚠️ 记录{start + r_idx + 1} · {fname} 仍是模板占位符，已置空")
                     raw_value = ""
+                if field_type != "STRING":
+                    try:
+                        raw_value = _convert_wrapped_value(raw_value, field_type)
+                    except ValueError:
+                        from comfy_execution.graph import ExecutionBlocker
+
+                        warnings.append(f"⚠️ 记录{start + r_idx + 1} · {fname} 需要有效的 {field_type} 值，已跳过此值")
+                        raw_value = ExecutionBlocker(None)
                 values.append(raw_value)
+            if not values and field_type != "STRING":
+                from comfy_execution.graph import ExecutionBlocker
+
+                warnings.append(f"⚠️ {fname} 没有记录，已跳过 {field_type} 输出")
+                values.append(ExecutionBlocker(None))
             port_lists.append(values if values else [""])
 
         # JSON：输出字段 + 文本中出现的其他字段(未知字段不丢失)
@@ -874,13 +911,11 @@ class BanZhang_WrapperParser:
             json_records.append(obj)
 
         # 无结果 / 端口补齐到静态长度
+        port_lists.extend([[""] for _ in range(self.MAX_PORTS - len(port_lists))])
         if not records:
-            port_lists = [[""] for _ in range(self.MAX_PORTS)]
             json_text = "[]"
             field_list = ""
         else:
-            while len(port_lists) < self.MAX_PORTS:
-                port_lists.append([""])
             json_text = json.dumps(json_records, ensure_ascii=False, indent=2)
             field_list = ", ".join(field_names)
 

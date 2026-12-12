@@ -875,7 +875,7 @@ export function createFilmMonitor(opts = {}) {
         <div class="bzf-wave">
           <div class="bzf-wave-segs"></div>
           <canvas></canvas>
-          <button class="bzf-wave-mute" title="关闭成片声音（再点恢复）">🔊</button>
+          <button class="bzf-wave-mute" title="关闭视频原声，音频轴的声音仍可导出">🔊</button>
         </div>
         <div class="bzf-play" style="display:none"><div class="bzf-ptip"></div></div>
         <div class="bzf-snap" style="display:none"></div>
@@ -918,7 +918,7 @@ export function createFilmMonitor(opts = {}) {
     stat: root.querySelector(".bzf-stat"),
     frames: root.querySelector(".bzf-frames"),
   };
-  /* 成片音轨静音：只管预览播放出不出声，不改生成结果。
+  /* 成片原声静音：只切换已生成视频的声音，音频轴独立。
      不跨会话记忆 —— 上次点过静音，下次打开就莫名一直灰。 */
   let audioMuted = false;
   const waveMute = root.querySelector(".bzf-wave-mute");
@@ -926,7 +926,8 @@ export function createFilmMonitor(opts = {}) {
     if (waveMute) {
       waveMute.textContent = audioMuted ? "🔇" : "🔊";
       waveMute.dataset.off = audioMuted ? "1" : "0";
-      waveMute.title = audioMuted ? "成片声音已关闭：点一下恢复" : "关闭成片声音（再点恢复）";
+      waveMute.title = audioMuted ? "视频原声已关闭，导出仍保留启用的音频轴"
+        : "关闭视频原声，音频轴的声音仍可导出";
     }
     /* 置灰不靠 dataset + 属性选择器：重绘后 dataset 可能被冲掉，
        直接把样式写进波形元素，谁重建都盖不住。 */
@@ -5340,10 +5341,11 @@ export function createFilmMonitor(opts = {}) {
   ensureSub();
   requestAnimationFrame(() => refresh());
 
-  /* ==================== 裁切剃刀工具（20261109 改为纯音频切块） ==========
-     ✂ 永远只切「选中音轨」的音频块，不再做段级分割。落点传全片连播帧，
-     由音频轴切块、后端按片段合成驱动。覆盖层只盖段块行，不挡上方标尺搓帧、
-     下方波形与任何按钮；关闭后 pointer-events:none，拖排序 / 搓帧 / 点选零影响。 */
+  /* ==================== 裁切剃刀工具（20261211 双模式） ==========
+     选中音轨时 ✂ 只切该轨音频块（20261109 语义）；没选音轨时 ✂ 拆视频段
+     （20261014 语义恢复，走宿主 onSplitAt → splitShotAt）。落点传全片连播帧。
+     覆盖层只盖段块行，不挡上方标尺搓帧、下方波形与任何按钮；关闭后
+     pointer-events:none，拖排序 / 搓帧 / 点选零影响。 */
   let cutMode = false;
   let cutHit = null;     // 当前竖线落点：{ clipId,index,a,N,ok,globalFrame }
 
@@ -5354,8 +5356,8 @@ export function createFilmMonitor(opts = {}) {
   }
 
   /* 鼠标事件 → 「全片连播坐标的第几帧」。音频轴与后端切片用的都是这套
-     坐标（film_summary 的 clip_from / clip_to）。段自身帧切点 a / 17k+5
-     吸附 / 前后各留 5 帧 是段级分割的约束，✂ 现在只切音频块，整套下架。 */
+     坐标（film_summary 的 clip_from / clip_to）。拆段模式的段自身帧换算
+     （含段首承接重叠 / 17k+5 吸附 / 净长下限）由宿主 splitProbe 负责。 */
   function cutHitAtEvent(e) {
     if (!st.film || !tEngine.isFitted()) return null;
     /* 取整到整帧：竖线位置与真正落库的切点必须是同一个数，否则看着切在
@@ -5367,18 +5369,26 @@ export function createFilmMonitor(opts = {}) {
              globalFrame: f, from: r.from, to: r.to };
   }
 
+  function audioSelected() {
+    return !!(audioLaneApi && audioLaneApi.selectedTrack && audioLaneApi.selectedTrack());
+  }
+
   function paintCutline(hit) {
     const line = el.cutline;
     if (!line) return;
     if (!cutMode || !hit) { line.classList.remove("on"); return; }
     line.classList.add("on");
-    const ok = !!(audioLaneApi && audioLaneApi.canCutAt && audioLaneApi.canCutAt(hit));
+    const audio = audioSelected();
+    const ok = audio
+      ? !!(audioLaneApi && audioLaneApi.canCutAt && audioLaneApi.canCutAt(hit))
+      : !!(opts.canSplitAt && opts.canSplitAt(hit));
     line.classList.toggle("bad", !ok);
     line.style.left = `${xOfFrame(hit.globalFrame)}px`;
     const fps = Number(st.film && st.film.fps) || 24;
+    const at = `第 ${hit.index} 段 · ${(hit.globalFrame / fps).toFixed(2)} 秒处`;
     el.cuttip.textContent = ok
-      ? `第 ${hit.index} 段 · ${(hit.globalFrame / fps).toFixed(2)} 秒处切开选中音轨`
-      : "这里不能切 —— 先点音轨行选中，或换到音频块内部";
+      ? (audio ? `${at}切开选中音轨` : `${at}拆成两段（后段续接前段）`)
+      : (audio ? "这里不能切 —— 换到音频块内部" : "这里不能拆 —— 吸附后两段净长都得留够 5 帧");
   }
 
   function onCutMove(e) {
@@ -5392,9 +5402,10 @@ export function createFilmMonitor(opts = {}) {
     const hit = cutHitAtEvent(e);
     if (!hit) return;
     e.preventDefault(); e.stopPropagation();
-    if (typeof opts.onAudioCutAt === "function") {
-      try { opts.onAudioCutAt(hit); }
-      catch (err) { console.warn("[film] 音频裁切失败：", err); }
+    const cb = audioSelected() ? opts.onAudioCutAt : opts.onSplitAt;
+    if (typeof cb === "function") {
+      try { cb(hit); }
+      catch (err) { console.warn("[film] 裁切落点执行失败：", err); }
     }
     /* 切完旧落点已失效，先藏起竖线，等下一次移动。 */
     cutHit = null; paintCutline(null);
@@ -5445,6 +5456,8 @@ export function createFilmMonitor(opts = {}) {
     /* -1 = 档案还没读回来（此时别让宿主拿它当"0 段"，会把刚载入的片子
        说成"还没有分段"）；0 = 读回来了、确实一段都没有。 */
     clipCount: () => (st.film ? ((st.film.clips || []).length) : -1),
+    isOriginalMuted: () => audioMuted,
+    exportAudio: () => audioLaneApi?.exportTracks() ?? null,
     /* 整包切工程：音轨数据直接转给音频轴，与 racks / desk 走同一条线路。 */
     hydrateAudioTracks: (data) => {
       if (audioLaneApi && audioLaneApi.hydrateTracks) {

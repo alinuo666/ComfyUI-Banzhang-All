@@ -194,14 +194,18 @@ def _has_text_encoder_weights(lora_sd):
     return any(k.startswith(prefixes) for k in lora_sd)
 
 
-def _parse_config(LoRA配置):
-    """解析前端传入的 LoRA 行 JSON -> [(文件, 强度, 备注), ...]"""
+def _parse_config(LoRA配置, LoRA文件=None, 模型强度=1.0):
+    """解析面板或旧版单选配置，排队校验与执行使用同一份启用项。"""
     try:
         rows = json.loads(LoRA配置) if isinstance(LoRA配置, str) else []
         if not isinstance(rows, list):
             rows = []
     except Exception:
         rows = []
+
+    # 仅在没有面板行时兼容旧工作流和 API 单选。显式关掉的行不能被单选值重新启用。
+    if not rows and LoRA文件:
+        rows = [{"file": LoRA文件, "strength": 模型强度}]
 
     jobs = []
     for r in rows:
@@ -271,32 +275,12 @@ class BanZhang_LoRA_VramSafe:
                         ("模型", "LoRA配置", "LoRA文件", "模型强度"))
 
     @classmethod
-    def VALIDATE_INPUTS(cls, LoRA配置=None, LoRA文件=None):
-        # 与 ComfyUI 原生 combo 一致：文件不存在 → 节点红框 + 报错文字，
-        # 队列直接拦截，不会「没找到模型也继续跑」。
-        # （LoRA文件 是 combo，其值可能是别人机器上的文件名，所以这里
-        #   不做 combo 成员校验，只做存在性校验；真融合失败由 apply_lora 诊断。）
-        files = []
-        if isinstance(LoRA配置, str) and LoRA配置:
-            try:
-                rows = json.loads(LoRA配置)
-            except Exception:
-                rows = []
-            if isinstance(rows, list):
-                for r in rows:
-                    if isinstance(r, dict) and r.get("on", True):
-                        f = str(r.get("file") or "").strip().replace("\\", "/")
-                        if f:
-                            files.append(f)
-        if not files and LoRA文件:
-            f = str(LoRA文件).strip().replace("\\", "/")
-            if f:
-                files.append(f)
-        for f in files:
-            if folder_paths.get_full_path("loras", f) is None:
+    def VALIDATE_INPUTS(cls, LoRA配置=None, LoRA文件=None, 模型强度=1.0):
+        for file, strength, _ in _parse_config(LoRA配置, LoRA文件, 模型强度):
+            if strength != 0.0 and folder_paths.get_full_path("loras", file) is None:
                 return (
-                    f"LoRA 文件未找到：{f}\n"
-                    f"请确认已放入 models/loras 目录，且子目录层级、文件名（含大小写）与保存时一致。"
+                    f"LoRA 文件未找到：{file}\n"
+                    "请在管理器中重新选择本机的 LoRA，或检查 LoRA 目录中的子目录和文件名（含大小写）。"
                 )
         return True
 
@@ -327,14 +311,7 @@ class BanZhang_LoRA_VramSafe:
 
     def apply_lora(self, 模型, LoRA配置="[]", LoRA文件=None, 模型强度=1.0, **kwargs):
         # **kwargs：吞掉历史/隐藏输入，避免不同前端版本多传参数导致报错
-        jobs = _parse_config(LoRA配置)
-        # 兜底：面板无配置时按旧版单 LoRA 走（前端扩展未加载、旧工作流、API 调用）
-        if not jobs and LoRA文件:
-            lora_name = str(LoRA文件).strip().replace("\\", "/")
-            try:
-                jobs = [(lora_name, float(模型强度), "")]
-            except (TypeError, ValueError):
-                jobs = [(lora_name, 1.0, "")]
+        jobs = _parse_config(LoRA配置, LoRA文件, 模型强度)
         # 缓存寿命＝本次启用的 LoRA 清单，不是进程寿命。原来只写不删，每换一档
         # LoRA（百 MB～GB 级）旧件就一直攥在内存里，多档 A/B 时内存单调上涨、被挤进
         # 页面文件，只有重启才降下来。代价：换回清单外的档要重新读盘几秒——换内存。
@@ -358,6 +335,7 @@ class BanZhang_LoRA_VramSafe:
 
         current = 模型
         lines = []
+        applied_count = 0
         for idx, (file, strength, note) in enumerate(jobs, 1):
             tag = f"（{note}）" if note else ""
 
@@ -409,6 +387,7 @@ class BanZhang_LoRA_VramSafe:
                     f"   没有任何权重被应用。请换成对应模型的 LoRA。"
                 )
 
+            applied_count += 1
             output_heads = "，已启用 AnyFlow 2.0 音视频输出头" if anyflow_weights is not None else ""
             lines.append(
                 f"▸ [{idx}] ✅ {file}{tag} 强度 {strength:.2f}  +{matched} 处补丁{output_heads}")
@@ -419,8 +398,9 @@ class BanZhang_LoRA_VramSafe:
         free_after = comfy.model_management.get_free_memory()
         delta = (free_after - free_before) / (1024 ** 3)
         delta_str = f"{delta:+.2f} GB" if abs(delta) >= 0.005 else "≈0"
+        summary = "✅ 实时融合完成" if applied_count else "⏸️ 模型直接透传"
         print(
-            f"[班长多LoRA] ✅ 实时融合完成（{len(jobs)} 个 LoRA）\n"
+            f"[班长多LoRA] {summary}（已应用 {applied_count} 个，强度为 0 跳过 {len(jobs) - applied_count} 个）\n"
             "──────────────────────────────\n"
             + "\n".join(lines) + "\n"
             "──────────────────────────────\n"

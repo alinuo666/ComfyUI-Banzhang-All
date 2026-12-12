@@ -934,26 +934,66 @@ class BanZhang_VRAM_Guard_Node:
             return h
 
         block_patched = False
+        h3_patched = False
         try:
             # 只有标准 UNet（openaimodel）会真正读取 input_block_patch，
             # 用 input_blocks 属性精确判定，避免给 FLUX/H3 挂永不触发的 patch。
             if hasattr(patched_model.model, "input_blocks"):
                 patched_model.set_model_input_block_patch(_block_input_patch)
                 block_patched = True
+            else:
+                h3_patched = BanZhang_VRAM_Guard_Node._patch_h3_block_interrupt(patched_model)
         except Exception:
             block_patched = False
+            h3_patched = False
 
         if not BanZhang_VRAM_Guard_Node._patch_notified:
             if block_patched:
                 print("👨‍🏫 显存守卫：防卡死守护已激活 (block级patch)，点停止将快速响应。")
+            elif h3_patched:
+                print("👨‍🏫 显存守卫：H3 块级中断口已接上（原生 double_block 通道），点停止将按块快速响应。")
             else:
-                print("👨‍🏫 显存守卫：当前模型不支持 block 级中断注入（DiT 架构），"
+                print("👨‍🏫 显存守卫：当前模型没有适用的块级中断口（非标准 UNet / H3），"
                       "已回退为入口 + ComfyUI per-op 检测。若点停止无反应，"
                       "多为单个超长 kernel 无法中途打断。")
             BanZhang_VRAM_Guard_Node._patch_notified = True
 
-        return patched_model, ("已挂上块级检测" if block_patched
-                              else "该模型无块级结构，已回退为 ComfyUI 内置检测（响应略慢）")
+        hint = ("已挂上块级检测" if block_patched
+                else "已挂上 H3 块级检测" if h3_patched
+                else "该模型不适用块级中断口，已回退为 ComfyUI 内置检测（响应略慢）")
+        return patched_model, hint
+
+    @staticmethod
+    def _patch_h3_block_interrupt(patched_model):
+        """H3 块级中断：走原生 patches_replace 的 double_block 通道。
+
+        不占 blocks.*.forward 的 object patch 键，与显存优化/SLA 的块补丁分层共存；
+        该键已有替换者（其它补丁）时链在它外面，不覆盖。
+        已知限制：CUDA Graph 回放段不执行 Python 钩子，那些段靠入口检测兜底。
+        """
+        try:
+            dm = patched_model.get_model_object("diffusion_model")
+        except Exception:
+            return False
+        if "minimax" not in type(dm).__module__ or not getattr(dm, "blocks", None):
+            return False
+        existing = (patched_model.model_options.get("transformer_options", {})
+                    .get("patches_replace", {}).get("dit", {}))
+
+        def _make_wrap(inner):
+            def _guard_block(args, extra):
+                try:
+                    _check_interrupt()
+                except Exception:
+                    _safe_force_clear_vram()
+                    raise
+                return inner(args, extra) if inner is not None else extra["original_block"](args)
+            return _guard_block
+
+        for i in range(len(dm.blocks)):
+            patched_model.set_model_patch_replace(
+                _make_wrap(existing.get(("double_block", i))), "dit", "double_block", i)
+        return True
 
     def execute_guard(self, 预留容量_GB, **kwargs):
         input_data = kwargs.get("🔣 任意输入", None)
