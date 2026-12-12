@@ -1,0 +1,1138 @@
+{
+  "id": "4b803052-7926-4f16-87ce-9bafc0fa4b5f",
+  "revision": 0,
+  "last_node_id": 25,
+  "last_link_id": 35,
+  "nodes": [
+    {
+      "id": 1,
+      "type": "CheckpointLoaderSimple",
+      "pos": [
+        827.0054413405278,
+        250.6010518407209
+      ],
+      "size": [
+        380,
+        110
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.48.0",
+        "Node name for S&R": "CheckpointLoaderSimple",
+        "models": [
+          {
+            "name": "ace_music_v1_flash_int8_convrot.safetensors",
+            "url": "https://huggingface.co/Comfy-Org/ACE-Music-V1-Flash/resolve/main/checkpoints/ace_music_v1_flash_int8_convrot.safetensors",
+            "hash": "488199ccb20e60b094a89b4f0a1e3a1d490a474e82eafe81ccb7c8baaa7fa71f",
+            "hash_type": "SHA256",
+            "directory": "checkpoints"
+          }
+        ]
+      },
+      "inputs": [
+        {
+          "label": "Checkpoint名称",
+          "name": "ckpt_name",
+          "type": "COMBO",
+          "widget": {
+            "name": "ckpt_name"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "模型",
+          "name": "MODEL",
+          "type": "MODEL",
+          "slot_index": 0,
+          "links": [
+            2
+          ]
+        },
+        {
+          "label": "CLIP",
+          "name": "CLIP",
+          "type": "CLIP",
+          "slot_index": 1,
+          "links": [
+            1
+          ]
+        },
+        {
+          "label": "VAE",
+          "name": "VAE",
+          "type": "VAE",
+          "slot_index": 2,
+          "links": [
+            3
+          ]
+        }
+      ],
+      "widgets_values": [
+        "音频\\ace_music_v1_flash_int8_convrot.safetensors"
+      ],
+      "widgets_values_named": {
+        "ckpt_name": "音频\\ace_music_v1_flash_int8_convrot.safetensors"
+      },
+      "color": "#223",
+      "bgcolor": "#335"
+    },
+    {
+      "id": 3,
+      "type": "LoadImage",
+      "pos": [
+        -365.2270924038778,
+        427.00544134052774
+      ],
+      "size": [
+        380,
+        380
+      ],
+      "flags": {},
+      "order": 1,
+      "mode": 4,
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.48.0",
+        "Node name for S&R": "LoadImage"
+      },
+      "inputs": [
+        {
+          "label": "图像",
+          "name": "image",
+          "type": "COMBO",
+          "widget": {
+            "name": "image"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "图像",
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "slot_index": 0,
+          "links": [
+            5
+          ]
+        },
+        {
+          "label": "遮罩",
+          "name": "MASK",
+          "type": "MASK",
+          "slot_index": 1,
+          "links": []
+        }
+      ],
+      "title": "参考图（默认旁路，Ctrl+B 启用）",
+      "widgets_values": [
+        "14ca82ebde4e42a061af6de5d6f4485f.jpg",
+        "image"
+      ],
+      "widgets_values_named": {
+        "image": "14ca82ebde4e42a061af6de5d6f4485f.jpg",
+        "upload": "image"
+      }
+    },
+    {
+      "id": 4,
+      "type": "BanzhangPromptEN",
+      "pos": [
+        54.31618813828757,
+        407.00544134052774
+      ],
+      "size": [
+        400,
+        629.4090917558017
+      ],
+      "flags": {},
+      "order": 4,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "BanzhangPromptEN"
+      },
+      "inputs": [
+        {
+          "name": "外接文本",
+          "shape": 7,
+          "type": "STRING",
+          "link": null
+        },
+        {
+          "name": "图像",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": 5
+        }
+      ],
+      "outputs": [
+        {
+          "name": "英文提示词",
+          "type": "STRING",
+          "slot_index": 0,
+          "links": [
+            34
+          ]
+        }
+      ],
+      "widgets_values": [
+        "生成一首歌,60秒时长,男声中文说唱风格,歌词内容利用下面内容改编:大家好我是班长,这个工作流可以输入一句话或一张参考图，就能自动生成风格描述和押韵歌词，把你指定的时长传给乐谱中枢，再生成音频。适合做歌曲、广告短曲和纯音乐 BGM。\nACE Music V1 Flash模型主打本地快速生成，支持中文等多语言演唱和纯器乐。它可以先用 ABC 乐谱规划旋律与和弦，再生成音乐，方便单独调整编曲或歌词。",
+        "你为 ACE Music Flash 编写音乐生成指令。根据用户要求，依次输出时长、英文声音描述和歌词。只输出文末规定的三个包裹块。\n\n第一行必须是 <<<DURATION_VALUE>>>，最后一行必须是 <<<LYRICS_VALUE_END>>>。三个正文都写在各自的开始和结束标记之间。先写标记，再写内容。块外不写任何字。\n\n<<<DURATION_VALUE>>>\n填秒数\n<<<DURATION_VALUE_END>>>\n<<<CAPTION_VALUE>>>\n填一段英文声音描述\n<<<CAPTION_VALUE_END>>>\n<<<LYRICS_VALUE>>>\n填歌词纯器乐时留空\n<<<LYRICS_VALUE_END>>>\n\n【时长】\n优先使用用户指定的成品时长。把分钟、分秒或时间码换算为总秒数，保留用户指定的小数精度。DURATION 块只填一个阿拉伯数字，允许小数点，不加单位、范围或解释。有效范围为 0.08 至 600 秒，超出时取最近边界。用户未给时长时填 60。声音描述和歌词结构都以这个时长为准。\n\n【声音描述】\nCAPTION 写一小段自然英文，明确时长、风格、节奏、主奏乐器、演奏或演唱方式，以及最重要的编曲变化。保留用户指定的 BPM、调性、语言、乐器和风格。信息缺省时按用途补全必要细节。参考图只用于推断音乐气氛、节奏和音色，文字要求优先。\n\n短片头尽早出现主题；旁白配乐保持稀疏，给对白留空间；循环 BGM 写清末拍如何接回开头；有剧情转折的配乐把起伏、停顿和收尾写进声音描述。纯器乐写明 Instrumental only, no vocals.\n\n【歌词】\n用户明确要唱歌、说唱或合唱时，按指定语言写词；没指定语言时用中文。用户提供定稿歌词时逐字照录，保留换行，除非用户明确要求改词。\n\n原创歌词必须按实际读音押韵。同一段选一个清楚的押韵方式，相邻两句押韵或隔句押韵均可；副歌优先统一尾韵。中文按韵母，其他语言按实际发音。使用不同的尾词，避免靠重复同一个词、同一个语气词或生硬倒装凑韵。对应两句长度接近，读起来顺口，留出自然换气。围绕主题写具体细节，副歌留一句好记、能唱的主句。\n\n按时长和节奏安排歌词量。短歌优先进主句，长歌再展开主歌、副歌或桥段。用户指定开头或收尾时按其要求。段落用独立一行的 [Verse]、[Chorus]、[Bridge] 等标签。正文只写实际演唱的词。要重复演唱的歌词直接写出，不写重复指令、时间码、音节计数或注释。\n\n用户要求纯音乐、无人声，或只要 BGM、配乐、伴奏且未指定演唱时，LYRICS 块完全留空。器乐的段落变化写在 CAPTION 里。\n\n【输出】\n按上面顺序写全六个标记，每个标记独占一行。替换块内的说明文字。即使歌词为空，也要输出歌词的开始和结束标记。CAPTION 与 LYRICS 正文合计少于 4000 字符。块外不写标题、说明或代码围栏，最后一行必须是歌词<<<LYRICS_VALUE_END>>>结束标记。\n",
+        "MOSS-Image/qwen3.5_9b_int8_convrot.safetensors",
+        2432,
+        1053222193222015,
+        "randomize"
+      ],
+      "widgets_values_named": {
+        "文本": "生成一首歌,60秒时长,男声中文说唱风格,歌词内容利用下面内容改编:大家好我是班长,这个工作流可以输入一句话或一张参考图，就能自动生成风格描述和押韵歌词，把你指定的时长传给乐谱中枢，再生成音频。适合做歌曲、广告短曲和纯音乐 BGM。\nACE Music V1 Flash模型主打本地快速生成，支持中文等多语言演唱和纯器乐。它可以先用 ABC 乐谱规划旋律与和弦，再生成音乐，方便单独调整编曲或歌词。",
+        "系统提示词": "你为 ACE Music Flash 编写音乐生成指令。根据用户要求，依次输出时长、英文声音描述和歌词。只输出文末规定的三个包裹块。\n\n第一行必须是 <<<DURATION_VALUE>>>，最后一行必须是 <<<LYRICS_VALUE_END>>>。三个正文都写在各自的开始和结束标记之间。先写标记，再写内容。块外不写任何字。\n\n<<<DURATION_VALUE>>>\n填秒数\n<<<DURATION_VALUE_END>>>\n<<<CAPTION_VALUE>>>\n填一段英文声音描述\n<<<CAPTION_VALUE_END>>>\n<<<LYRICS_VALUE>>>\n填歌词纯器乐时留空\n<<<LYRICS_VALUE_END>>>\n\n【时长】\n优先使用用户指定的成品时长。把分钟、分秒或时间码换算为总秒数，保留用户指定的小数精度。DURATION 块只填一个阿拉伯数字，允许小数点，不加单位、范围或解释。有效范围为 0.08 至 600 秒，超出时取最近边界。用户未给时长时填 60。声音描述和歌词结构都以这个时长为准。\n\n【声音描述】\nCAPTION 写一小段自然英文，明确时长、风格、节奏、主奏乐器、演奏或演唱方式，以及最重要的编曲变化。保留用户指定的 BPM、调性、语言、乐器和风格。信息缺省时按用途补全必要细节。参考图只用于推断音乐气氛、节奏和音色，文字要求优先。\n\n短片头尽早出现主题；旁白配乐保持稀疏，给对白留空间；循环 BGM 写清末拍如何接回开头；有剧情转折的配乐把起伏、停顿和收尾写进声音描述。纯器乐写明 Instrumental only, no vocals.\n\n【歌词】\n用户明确要唱歌、说唱或合唱时，按指定语言写词；没指定语言时用中文。用户提供定稿歌词时逐字照录，保留换行，除非用户明确要求改词。\n\n原创歌词必须按实际读音押韵。同一段选一个清楚的押韵方式，相邻两句押韵或隔句押韵均可；副歌优先统一尾韵。中文按韵母，其他语言按实际发音。使用不同的尾词，避免靠重复同一个词、同一个语气词或生硬倒装凑韵。对应两句长度接近，读起来顺口，留出自然换气。围绕主题写具体细节，副歌留一句好记、能唱的主句。\n\n按时长和节奏安排歌词量。短歌优先进主句，长歌再展开主歌、副歌或桥段。用户指定开头或收尾时按其要求。段落用独立一行的 [Verse]、[Chorus]、[Bridge] 等标签。正文只写实际演唱的词。要重复演唱的歌词直接写出，不写重复指令、时间码、音节计数或注释。\n\n用户要求纯音乐、无人声，或只要 BGM、配乐、伴奏且未指定演唱时，LYRICS 块完全留空。器乐的段落变化写在 CAPTION 里。\n\n【输出】\n按上面顺序写全六个标记，每个标记独占一行。替换块内的说明文字。即使歌词为空，也要输出歌词的开始和结束标记。CAPTION 与 LYRICS 正文合计少于 4000 字符。块外不写标题、说明或代码围栏，最后一行必须是歌词<<<LYRICS_VALUE_END>>>结束标记。\n",
+        "改写模型": "MOSS-Image/qwen3.5_9b_int8_convrot.safetensors",
+        "输出上限": 2432,
+        "种子": 1053222193222015,
+        "control_after_generate": "randomize"
+      }
+    },
+    {
+      "id": 6,
+      "type": "BanzhangYuE2SmartPlan",
+      "pos": [
+        1240,
+        320
+      ],
+      "size": [
+        400,
+        677
+      ],
+      "flags": {},
+      "order": 8,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "BanzhangYuE2SmartPlan",
+        "banzhang_yue2_smart": "{\"plan_mode\":\"smart\",\"seed\":42,\"max_abc_tokens\":8192,\"abc_temperature\":0.7,\"abc_top_p\":0.9,\"abc_top_k\":30,\"repetition_penalty\":1.005,\"penalty_window\":100,\"cover_transcribe_mode\":\"melody\",\"style\":\"\",\"lyrics\":\"\",\"manual_abc\":\"\",\"duration\":60,\"loop_depth\":2,\"music_temperature\":1,\"music_top_k\":100,\"music_top_p\":0.95,\"music_repetition_penalty\":1.2,\"music_penalty_window\":50,\"plan_temperature\":1,\"plan_top_k\":30,\"plan_top_p\":0.9,\"plan_repetition_penalty\":1,\"plan_penalty_window\":0,\"adv_open\":false}"
+      },
+      "inputs": [
+        {
+          "label": "风格",
+          "name": "style",
+          "shape": 7,
+          "type": "STRING",
+          "link": 21
+        },
+        {
+          "label": "歌词",
+          "name": "lyrics",
+          "shape": 7,
+          "type": "STRING",
+          "link": 22
+        },
+        {
+          "label": "外部乐谱",
+          "name": "abc",
+          "shape": 7,
+          "type": "STRING",
+          "link": null
+        },
+        {
+          "label": "CLIP",
+          "name": "clip",
+          "shape": 7,
+          "type": "CLIP",
+          "link": 1
+        },
+        {
+          "label": "音频编码器",
+          "name": "audio_encoder",
+          "shape": 7,
+          "type": "AUDIO_ENCODER",
+          "link": null
+        },
+        {
+          "label": "参考音频",
+          "name": "reference_audio",
+          "shape": 7,
+          "type": "AUDIO",
+          "link": null
+        },
+        {
+          "label": "时长上限",
+          "name": "duration",
+          "shape": 7,
+          "type": "FLOAT",
+          "link": 33
+        }
+      ],
+      "outputs": [
+        {
+          "label": "风格",
+          "name": "style",
+          "type": "STRING",
+          "slot_index": 0,
+          "links": []
+        },
+        {
+          "label": "歌词",
+          "name": "lyrics",
+          "type": "STRING",
+          "slot_index": 1,
+          "links": []
+        },
+        {
+          "label": "ABC乐谱",
+          "name": "abc",
+          "type": "STRING",
+          "slot_index": 2,
+          "links": []
+        },
+        {
+          "label": "实际来源",
+          "name": "active_source",
+          "type": "STRING",
+          "slot_index": 3,
+          "links": []
+        },
+        {
+          "label": "条件",
+          "name": "conditioning",
+          "type": "CONDITIONING",
+          "slot_index": 4,
+          "links": [
+            10,
+            11
+          ]
+        },
+        {
+          "label": "秒数",
+          "name": "seconds",
+          "type": "FLOAT",
+          "slot_index": 5,
+          "links": [
+            12
+          ]
+        },
+        {
+          "label": "计划",
+          "name": "plan",
+          "type": "STRING",
+          "slot_index": 6,
+          "links": []
+        }
+      ],
+      "widgets_values": [
+        "{\"plan_mode\":\"smart\",\"seed\":42,\"max_abc_tokens\":8192,\"abc_temperature\":0.7,\"abc_top_p\":0.9,\"abc_top_k\":30,\"repetition_penalty\":1.005,\"penalty_window\":100,\"cover_transcribe_mode\":\"melody\",\"style\":\"\",\"lyrics\":\"\",\"manual_abc\":\"\",\"duration\":60,\"loop_depth\":2,\"music_temperature\":1,\"music_top_k\":100,\"music_top_p\":0.95,\"music_repetition_penalty\":1.2,\"music_penalty_window\":50,\"plan_temperature\":1,\"plan_top_k\":30,\"plan_top_p\":0.9,\"plan_repetition_penalty\":1,\"plan_penalty_window\":0,\"adv_open\":false}"
+      ],
+      "widgets_values_named": {
+        "config": "{\"plan_mode\":\"smart\",\"seed\":42,\"max_abc_tokens\":8192,\"abc_temperature\":0.7,\"abc_top_p\":0.9,\"abc_top_k\":30,\"repetition_penalty\":1.005,\"penalty_window\":100,\"cover_transcribe_mode\":\"melody\",\"style\":\"\",\"lyrics\":\"\",\"manual_abc\":\"\",\"duration\":60,\"loop_depth\":2,\"music_temperature\":1,\"music_top_k\":100,\"music_top_p\":0.95,\"music_repetition_penalty\":1.2,\"music_penalty_window\":50,\"plan_temperature\":1,\"plan_top_k\":30,\"plan_top_p\":0.9,\"plan_repetition_penalty\":1,\"plan_penalty_window\":0,\"adv_open\":false}"
+      }
+    },
+    {
+      "id": 9,
+      "type": "EmptyAceMusicFlashLatentAudio",
+      "pos": [
+        1672.9945586594722,
+        320
+      ],
+      "size": [
+        210,
+        103.16986544634932
+      ],
+      "flags": {},
+      "order": 10,
+      "mode": 0,
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.48.0",
+        "Node name for S&R": "EmptyAceMusicFlashLatentAudio"
+      },
+      "inputs": [
+        {
+          "name": "seconds",
+          "type": "FLOAT",
+          "widget": {
+            "name": "seconds"
+          },
+          "link": 12
+        }
+      ],
+      "outputs": [
+        {
+          "name": "LATENT",
+          "type": "LATENT",
+          "slot_index": 0,
+          "links": [
+            14
+          ]
+        }
+      ],
+      "title": "Empty ACE",
+      "widgets_values": [
+        31,
+        1
+      ],
+      "widgets_values_named": {
+        "seconds": 31,
+        "batch_size": 1
+      }
+    },
+    {
+      "id": 10,
+      "type": "ConditioningZeroOut",
+      "pos": [
+        1774.9945586594724,
+        492.27671151788354
+      ],
+      "size": [
+        300,
+        60
+      ],
+      "flags": {
+        "collapsed": true
+      },
+      "order": 9,
+      "mode": 0,
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.48.0",
+        "Node name for S&R": "ConditioningZeroOut"
+      },
+      "inputs": [
+        {
+          "label": "条件",
+          "name": "conditioning",
+          "type": "CONDITIONING",
+          "link": 10
+        }
+      ],
+      "outputs": [
+        {
+          "label": "条件",
+          "name": "CONDITIONING",
+          "type": "CONDITIONING",
+          "slot_index": 0,
+          "links": [
+            15
+          ]
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "type": "KSampler",
+      "pos": [
+        1929.0014343282564,
+        320
+      ],
+      "size": [
+        330,
+        300
+      ],
+      "flags": {},
+      "order": 11,
+      "mode": 0,
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.48.0",
+        "Node name for S&R": "KSampler"
+      },
+      "inputs": [
+        {
+          "label": "模型",
+          "name": "model",
+          "type": "MODEL",
+          "link": 2
+        },
+        {
+          "label": "随机种",
+          "name": "seed",
+          "type": "INT",
+          "widget": {
+            "name": "seed"
+          },
+          "link": null
+        },
+        {
+          "label": "步数",
+          "name": "steps",
+          "type": "INT",
+          "widget": {
+            "name": "steps"
+          },
+          "link": null
+        },
+        {
+          "label": "CFG",
+          "name": "cfg",
+          "type": "FLOAT",
+          "widget": {
+            "name": "cfg"
+          },
+          "link": null
+        },
+        {
+          "label": "采样器",
+          "name": "sampler_name",
+          "type": "COMBO",
+          "widget": {
+            "name": "sampler_name"
+          },
+          "link": null
+        },
+        {
+          "label": "调度器",
+          "name": "scheduler",
+          "type": "COMBO",
+          "widget": {
+            "name": "scheduler"
+          },
+          "link": null
+        },
+        {
+          "label": "正面条件",
+          "name": "positive",
+          "type": "CONDITIONING",
+          "link": 11
+        },
+        {
+          "label": "负面条件",
+          "name": "negative",
+          "type": "CONDITIONING",
+          "link": 15
+        },
+        {
+          "label": "Latent",
+          "name": "latent_image",
+          "type": "LATENT",
+          "link": 14
+        },
+        {
+          "label": "降噪",
+          "name": "denoise",
+          "type": "FLOAT",
+          "widget": {
+            "name": "denoise"
+          },
+          "link": null
+        },
+        {
+          "name": "sigmas",
+          "shape": 7,
+          "type": "SIGMAS",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "Latent",
+          "name": "LATENT",
+          "type": "LATENT",
+          "slot_index": 0,
+          "links": [
+            16
+          ]
+        }
+      ],
+      "widgets_values": [
+        42,
+        "fixed",
+        15,
+        1,
+        "ab3",
+        "simple",
+        1
+      ],
+      "widgets_values_named": {
+        "seed": 42,
+        "control_after_generate": "fixed",
+        "steps": 15,
+        "cfg": 1,
+        "sampler_name": "ab3",
+        "scheduler": "simple",
+        "denoise": 1
+      }
+    },
+    {
+      "id": 12,
+      "type": "VAEDecodeAudio",
+      "pos": [
+        2305.0083099970407,
+        320
+      ],
+      "size": [
+        150.6763671875,
+        78.61644241058218
+      ],
+      "flags": {},
+      "order": 12,
+      "mode": 0,
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.48.0",
+        "Node name for S&R": "VAEDecodeAudio"
+      },
+      "inputs": [
+        {
+          "label": "Latent",
+          "name": "samples",
+          "type": "LATENT",
+          "link": 16
+        },
+        {
+          "label": "VAE",
+          "name": "vae",
+          "type": "VAE",
+          "link": 3
+        }
+      ],
+      "outputs": [
+        {
+          "label": "音频",
+          "name": "AUDIO",
+          "type": "AUDIO",
+          "slot_index": 0,
+          "links": [
+            19
+          ]
+        }
+      ]
+    },
+    {
+      "id": 14,
+      "type": "MarkdownNote",
+      "pos": [
+        -884.7703729460432,
+        400.7994672495058
+      ],
+      "size": [
+        480,
+        700
+      ],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "MarkdownNote"
+      },
+      "inputs": [],
+      "outputs": [],
+      "title": "傻瓜版使用说明",
+      "widgets_values": [
+        "# 🎼 ACE Flash 傻瓜版 — 一句话出歌\n\n**只填一个框**：左上「一句话要求」写你想听什么，例如：\n> 写一首甜甜的中文情歌，女声，钢琴和弦乐，80 BPM\n\n点 Queue Prompt，等出歌。Caption 声音描述和歌词由「🔤 提示词英文化」自动写，经包裹符解析器拆成两路喂给中枢。\n\n## 看图写歌\n「Load Image」默认旁路。选一张图后按 **Ctrl+B** 取消旁路，模型会按画面情绪写歌；一句话框可以留空。\n\n## 常用说法\n- **纯音乐**：句子里写「纯音乐，不要人声」→ 歌词块自动留空\n- **指定语言**：写「日语歌词」「英文歌词」→ Caption 会注明语言\n- **时长**：左下「时长上限」是上限（最长 600 秒），实际时长以中枢「秒数」输出为准\n\n## 不满意怎么办\n- 解析器下方「预览」节点能看到自动生成的 Caption 和歌词全文\n- 想手改：把解析器到中枢的线断开，直接在中枢面板里编辑风格/歌词\n- 本地 2B 改写模型胜在免费离线，歌词文采有限；要更高品质可在 Prompt EN 面板换更大的改写模型\n\n## 采样\nKSampler 保持官方推荐 ab3 / 15 步 / cfg 1 / simple。输出 mp3 到 output/audio/。\n写谱种子在中枢面板高级参数里；左下 SeedNode 只管波形种子。\n\n\n指令:\n你给 ACE Music Flash 写音乐指令。用户的要求优先。唯一输出是四个固定标记包住的 CAPTION 和 LYRICS。两个结束标记都必须写，最后一行是 <<<LYRICS_VALUE_END>>>。\n\n先决定歌词内容，再写英文 CAPTION：\n- 定稿歌词：从用户给的第一行歌词抄到最后一行，然后立即关闭歌词块。保留原文字和换行，不能翻译、续写或重复。\n- 原创歌词：用户要什么语言就直接用什么语言创作。中文歌曲的歌词正文必须是汉字；日语歌用日文；英文歌才用英文。没指定用中文。短歌直接写一小段能唱的主句，约 2–4 行。长歌按曲风和时长安排主歌、副歌或说唱段。标签单独一行，正文只放实际要唱的话。\n- 纯音乐、无唱、无人声、普通 BGM 或只有参考图：歌词块完全留空。明确要求人声时按指定方式演唱。纯音乐的 CAPTION 写 Instrumental, no vocals. 有歌词的歌只写指定的人声。\n\nCAPTION 用简短英文描述听觉：主风格、节奏与主奏乐器、编曲变化，保留指定的速度、调性、音色和人声。旁白配乐编排稀疏，给对白留空间；循环音乐的末拍能接回第一拍；短片头尽早给主题。看图时用画面情绪选节奏与音色，只写声音。两块正文合计不超过 4000 字符。\n\n例一：12 秒中文女声广告歌，主题是烤面包。\n<<<CAPTION_VALUE>>>\nA short acoustic jingle with soft ukulele and a bright female lead singing in Mandarin Chinese. Start on the hook and finish with a clean final chord.\n<<<CAPTION_VALUE_END>>>\n<<<LYRICS_VALUE>>>\n[Chorus]\n面包跳出烤炉啦\n咬一口，早安呀\n<<<LYRICS_VALUE_END>>>\n\n例二：日语摇滚，年轻男声，写雨后街道。\n<<<CAPTION_VALUE>>>\nUpbeat Japanese rock with chunky electric guitars, snare backbeats and a youthful male singer singing in Japanese.\n<<<CAPTION_VALUE_END>>>\n<<<LYRICS_VALUE>>>\n[Chorus]\n雨上がりの街を駆ける\n濡れた靴で朝をつかむ\n<<<LYRICS_VALUE_END>>>\n\n例三：纯音乐，循环解谜游戏配乐。\n<<<CAPTION_VALUE>>>\nA muted kalimba motif over a soft tick and a steady bass pulse. Keep the final beat open so it leads into the opening pattern. Instrumental, no vocals.\n<<<CAPTION_VALUE_END>>>\n<<<LYRICS_VALUE>>>\n<<<LYRICS_VALUE_END>>>\n\n现在根据用户的新要求写两块。保留指定语言；纯音乐留空；写完歌词立刻关闭歌词块。"
+      ],
+      "widgets_values_named": {
+        "text": "# 🎼 ACE Flash 傻瓜版 — 一句话出歌\n\n**只填一个框**：左上「一句话要求」写你想听什么，例如：\n> 写一首甜甜的中文情歌，女声，钢琴和弦乐，80 BPM\n\n点 Queue Prompt，等出歌。Caption 声音描述和歌词由「🔤 提示词英文化」自动写，经包裹符解析器拆成两路喂给中枢。\n\n## 看图写歌\n「Load Image」默认旁路。选一张图后按 **Ctrl+B** 取消旁路，模型会按画面情绪写歌；一句话框可以留空。\n\n## 常用说法\n- **纯音乐**：句子里写「纯音乐，不要人声」→ 歌词块自动留空\n- **指定语言**：写「日语歌词」「英文歌词」→ Caption 会注明语言\n- **时长**：左下「时长上限」是上限（最长 600 秒），实际时长以中枢「秒数」输出为准\n\n## 不满意怎么办\n- 解析器下方「预览」节点能看到自动生成的 Caption 和歌词全文\n- 想手改：把解析器到中枢的线断开，直接在中枢面板里编辑风格/歌词\n- 本地 2B 改写模型胜在免费离线，歌词文采有限；要更高品质可在 Prompt EN 面板换更大的改写模型\n\n## 采样\nKSampler 保持官方推荐 ab3 / 15 步 / cfg 1 / simple。输出 mp3 到 output/audio/。\n写谱种子在中枢面板高级参数里；左下 SeedNode 只管波形种子。\n\n\n指令:\n你给 ACE Music Flash 写音乐指令。用户的要求优先。唯一输出是四个固定标记包住的 CAPTION 和 LYRICS。两个结束标记都必须写，最后一行是 <<<LYRICS_VALUE_END>>>。\n\n先决定歌词内容，再写英文 CAPTION：\n- 定稿歌词：从用户给的第一行歌词抄到最后一行，然后立即关闭歌词块。保留原文字和换行，不能翻译、续写或重复。\n- 原创歌词：用户要什么语言就直接用什么语言创作。中文歌曲的歌词正文必须是汉字；日语歌用日文；英文歌才用英文。没指定用中文。短歌直接写一小段能唱的主句，约 2–4 行。长歌按曲风和时长安排主歌、副歌或说唱段。标签单独一行，正文只放实际要唱的话。\n- 纯音乐、无唱、无人声、普通 BGM 或只有参考图：歌词块完全留空。明确要求人声时按指定方式演唱。纯音乐的 CAPTION 写 Instrumental, no vocals. 有歌词的歌只写指定的人声。\n\nCAPTION 用简短英文描述听觉：主风格、节奏与主奏乐器、编曲变化，保留指定的速度、调性、音色和人声。旁白配乐编排稀疏，给对白留空间；循环音乐的末拍能接回第一拍；短片头尽早给主题。看图时用画面情绪选节奏与音色，只写声音。两块正文合计不超过 4000 字符。\n\n例一：12 秒中文女声广告歌，主题是烤面包。\n<<<CAPTION_VALUE>>>\nA short acoustic jingle with soft ukulele and a bright female lead singing in Mandarin Chinese. Start on the hook and finish with a clean final chord.\n<<<CAPTION_VALUE_END>>>\n<<<LYRICS_VALUE>>>\n[Chorus]\n面包跳出烤炉啦\n咬一口，早安呀\n<<<LYRICS_VALUE_END>>>\n\n例二：日语摇滚，年轻男声，写雨后街道。\n<<<CAPTION_VALUE>>>\nUpbeat Japanese rock with chunky electric guitars, snare backbeats and a youthful male singer singing in Japanese.\n<<<CAPTION_VALUE_END>>>\n<<<LYRICS_VALUE>>>\n[Chorus]\n雨上がりの街を駆ける\n濡れた靴で朝をつかむ\n<<<LYRICS_VALUE_END>>>\n\n例三：纯音乐，循环解谜游戏配乐。\n<<<CAPTION_VALUE>>>\nA muted kalimba motif over a soft tick and a steady bass pulse. Keep the final beat open so it leads into the opening pattern. Instrumental, no vocals.\n<<<CAPTION_VALUE_END>>>\n<<<LYRICS_VALUE>>>\n<<<LYRICS_VALUE_END>>>\n\n现在根据用户的新要求写两块。保留指定语言；纯音乐留空；写完歌词立刻关闭歌词块。"
+      },
+      "color": "#262b31",
+      "bgcolor": "#141619"
+    },
+    {
+      "id": 16,
+      "type": "BanZhang_MusicPlayerWithLyrics",
+      "pos": [
+        2501.691552853325,
+        320
+      ],
+      "size": [
+        476.5564099999997,
+        580
+      ],
+      "flags": {},
+      "order": 13,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "BanZhang_MusicPlayerWithLyrics",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        }
+      },
+      "inputs": [
+        {
+          "name": "🎵 音频",
+          "shape": 7,
+          "type": "AUDIO",
+          "link": 19
+        },
+        {
+          "name": "📝 歌词",
+          "shape": 7,
+          "type": "STRING",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "🎵 音频(透传)",
+          "type": "AUDIO",
+          "links": []
+        }
+      ],
+      "widgets_values": [
+        "no audio file",
+        "像素点阵",
+        true,
+        "banzhang_audio",
+        "mp3",
+        "",
+        true,
+        ""
+      ],
+      "widgets_values_named": {
+        "📂 音乐文件": "no audio file",
+        "🌈 频谱样式": "像素点阵",
+        "▶️ 自动播放": true,
+        "📄 保存文件名": "banzhang_audio",
+        "🏷️ 保存格式": "mp3",
+        "📂 保存目录": "",
+        "💾 保存到输出目录": true,
+        "player_gui": ""
+      }
+    },
+    {
+      "id": 17,
+      "type": "BanZhang_WrapperParser",
+      "pos": [
+        890.5261019179688,
+        427.00544134052774
+      ],
+      "size": [
+        316.47933942255895,
+        569.9945586594722
+      ],
+      "flags": {},
+      "order": 7,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "BanZhang_WrapperParser"
+      },
+      "inputs": [
+        {
+          "name": "输入文本",
+          "type": "STRING",
+          "widget": {
+            "name": "输入文本"
+          },
+          "link": 29
+        }
+      ],
+      "outputs": [
+        {
+          "label": "CAPTION",
+          "name": "CAPTION",
+          "type": "STRING",
+          "links": [
+            21
+          ]
+        },
+        {
+          "label": "LYRICS",
+          "name": "LYRICS",
+          "type": "STRING",
+          "links": [
+            22
+          ]
+        },
+        {
+          "label": "DURATION",
+          "name": "DURATION",
+          "type": "FLOAT",
+          "links": [
+            33
+          ]
+        },
+        {
+          "name": "📄 解析预览",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "🔢 记录数",
+          "type": "INT",
+          "links": null
+        },
+        {
+          "name": "📄 解析预览",
+          "type": "STRING",
+          "links": []
+        }
+      ],
+      "widgets_values": [
+        "",
+        "🤖 自动识别 (推荐)",
+        "",
+        "CAPTION\nLYRICS\nDURATION:FLOAT",
+        true,
+        true,
+        0,
+        999,
+        null
+      ],
+      "widgets_values_named": {
+        "输入文本": "",
+        "包裹符格式": "🤖 自动识别 (推荐)",
+        "自定义正则(2捕获组:名称,内容)": "",
+        "输出字段清单(每行一个,留空=自动)": "CAPTION\nLYRICS\nDURATION:FLOAT",
+        "去除首尾空格": true,
+        "占位符自动置空": true,
+        "起始记录": 0,
+        "记录数量": 999,
+        "🔄 刷新端口": null
+      }
+    },
+    {
+      "id": 21,
+      "type": "BanZhang_LyricsInput",
+      "pos": [
+        482.4211450281282,
+        407.00544134052774
+      ],
+      "size": [
+        380,
+        615.411060264556
+      ],
+      "flags": {},
+      "order": 6,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "BanZhang_LyricsInput"
+      },
+      "inputs": [
+        {
+          "label": "📥 传入文本",
+          "name": "text_in",
+          "shape": 7,
+          "type": "STRING",
+          "link": 34
+        }
+      ],
+      "outputs": [
+        {
+          "label": "📝 歌词",
+          "name": "lyrics",
+          "type": "STRING",
+          "links": [
+            29
+          ]
+        }
+      ],
+      "widgets_values": [
+        "<<<DURATION_VALUE>>>\n60\n<<<DURATION_VALUE_END>>>\n<<<CAPTION_VALUE>>>\n60 seconds, male Chinese rap flow, upbeat tempo 120 BPM, key of C Major. Starts with a crisp drum beat and synth bass intro. Verse features clear, rhythmic male vocals delivering the workflow introduction with punchy delivery. Chorus swells with layered harmonies and brighter synth pads, emphasizing the \"ACE Music V1 Flash\" brand. Bridge strips back to minimal percussion for a dynamic shift before building up to a final energetic climax with full instrumentation and vocal ad-libs.\n<<<CAPTION_VALUE_END>>>\n<<<LYRICS_VALUE>>>\n[Verse]\n大家好我是班长，工作流很简单\n输入一句话或一张图，瞬间就能展现\n自动生成风格描述，还有押韵的歌词\n把时长传给中枢，音频立刻生成\n\n[Chorus]\nACE Music V1 Flash，本地快速生成\n支持中文多语言，纯器乐也动听\nABC 乐谱规划旋律，和弦清晰分明\n方便调整编曲歌词，创意无限延伸\n\n[Verse]\n适合做歌曲广告，短曲 BGM 都行\n不用等待太久，效率提升不停\n旋律与和弦先行，细节都能掌控\n从输入到输出，全程流畅轻松\n\n[Bridge]\n(Beat drops)\n本地运行速度快，无需联网依赖\n灵活调整每一个，音符节奏节拍\n(Beat builds)\n无论是说唱还是纯音乐，都能完美呈现\nACE Music 带你飞，音乐创作新纪元\n\n[Outro]\nACE Music V1 Flash，你的音乐助手\n快来体验吧，一起创造奇迹\n<<<LYRICS_VALUE_END>>>",
+        false,
+        null
+      ],
+      "widgets_values_named": {
+        "📝 歌词文本": "<<<DURATION_VALUE>>>\n60\n<<<DURATION_VALUE_END>>>\n<<<CAPTION_VALUE>>>\n60 seconds, male Chinese rap flow, upbeat tempo 120 BPM, key of C Major. Starts with a crisp drum beat and synth bass intro. Verse features clear, rhythmic male vocals delivering the workflow introduction with punchy delivery. Chorus swells with layered harmonies and brighter synth pads, emphasizing the \"ACE Music V1 Flash\" brand. Bridge strips back to minimal percussion for a dynamic shift before building up to a final energetic climax with full instrumentation and vocal ad-libs.\n<<<CAPTION_VALUE_END>>>\n<<<LYRICS_VALUE>>>\n[Verse]\n大家好我是班长，工作流很简单\n输入一句话或一张图，瞬间就能展现\n自动生成风格描述，还有押韵的歌词\n把时长传给中枢，音频立刻生成\n\n[Chorus]\nACE Music V1 Flash，本地快速生成\n支持中文多语言，纯器乐也动听\nABC 乐谱规划旋律，和弦清晰分明\n方便调整编曲歌词，创意无限延伸\n\n[Verse]\n适合做歌曲广告，短曲 BGM 都行\n不用等待太久，效率提升不停\n旋律与和弦先行，细节都能掌控\n从输入到输出，全程流畅轻松\n\n[Bridge]\n(Beat drops)\n本地运行速度快，无需联网依赖\n灵活调整每一个，音符节奏节拍\n(Beat builds)\n无论是说唱还是纯音乐，都能完美呈现\nACE Music 带你飞，音乐创作新纪元\n\n[Outro]\nACE Music V1 Flash，你的音乐助手\n快来体验吧，一起创造奇迹\n<<<LYRICS_VALUE_END>>>",
+        "pinned": false,
+        "📌 固定": null
+      }
+    },
+    {
+      "id": 24,
+      "type": "BanZhang_Qwen3VL_ModelConfig",
+      "pos": [
+        -337.5872024867123,
+        1130.799467249506
+      ],
+      "size": [
+        391.90339062499993,
+        202
+      ],
+      "flags": {},
+      "order": 3,
+      "mode": 4,
+      "properties": {
+        "Node name for S&R": "BanZhang_Qwen3VL_ModelConfig",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        }
+      },
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "🔧 本地Qwen配置",
+          "type": "QWEN3VL_MODEL_CONFIG",
+          "links": [
+            35
+          ]
+        }
+      ],
+      "widgets_values": [
+        "GGUF (llama.cpp)",
+        "None",
+        "Qwen3.5-9B/Qwen3.5-9B-Q8_0",
+        "None (FP16)",
+        false,
+        "32768 · 日常推荐｜短视频",
+        "自动 · 全部上显卡（推荐）"
+      ],
+      "widgets_values_named": {
+        "🔧 模型类型": "GGUF (llama.cpp)",
+        "🤖 模型选择 (HF)": "None",
+        "🤖 模型文件 (GGUF)": "Qwen3.5-9B/Qwen3.5-9B-Q8_0",
+        "⚙️ 量化级别 (HF)": "None (FP16)",
+        "🔄 保持模型加载": false,
+        "📝 上下文长度 (GGUF)": "32768 · 日常推荐｜短视频",
+        "🖥️ GPU 层数 (GGUF)": "自动 · 全部上显卡（推荐）"
+      }
+    },
+    {
+      "id": 25,
+      "type": "BanzhangAITranslator",
+      "pos": [
+        75.61114502812813,
+        1130.799467249506
+      ],
+      "size": [
+        406.80999999999995,
+        707.8900000000003
+      ],
+      "flags": {},
+      "order": 5,
+      "mode": 4,
+      "properties": {
+        "Node name for S&R": "BanzhangAITranslator",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        }
+      },
+      "inputs": [
+        {
+          "name": "🔧 本地Qwen配置",
+          "shape": 7,
+          "type": "QWEN3VL_MODEL_CONFIG",
+          "link": 35
+        },
+        {
+          "name": "📂 JSON路径",
+          "shape": 7,
+          "type": "STRING",
+          "link": null
+        },
+        {
+          "name": "🗂️ 参考素材",
+          "shape": 7,
+          "type": "*",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "📄 运行报告",
+          "type": "STRING",
+          "links": []
+        },
+        {
+          "name": "📝 生成内容",
+          "type": "STRING",
+          "links": []
+        },
+        {
+          "name": "🧠 思考过程",
+          "type": "STRING",
+          "links": []
+        }
+      ],
+      "widgets_values": [
+        683141721340294,
+        "randomize",
+        "",
+        "Doubao (豆包/火山)",
+        "",
+        "doubao-seed-2-1-lite-260915",
+        "无 (使用自定义)",
+        "你为 ACE Music Flash 编写音乐生成指令。根据用户要求，依次输出时长、英文声音描述和歌词。只输出文末规定的三个包裹块。\n\n第一行必须是 <<<DURATION_VALUE>>>，最后一行必须是 <<<LYRICS_VALUE_END>>>。三个正文都写在各自的开始和结束标记之间。先写标记，再写内容。块外不写任何字。\n\n<<<DURATION_VALUE>>>\n填秒数\n<<<DURATION_VALUE_END>>>\n<<<CAPTION_VALUE>>>\n填一段英文声音描述\n<<<CAPTION_VALUE_END>>>\n<<<LYRICS_VALUE>>>\n填歌词纯器乐时留空\n<<<LYRICS_VALUE_END>>>\n\n【时长】\n优先使用用户指定的成品时长。把分钟、分秒或时间码换算为总秒数，保留用户指定的小数精度。DURATION 块只填一个阿拉伯数字，允许小数点，不加单位、范围或解释。有效范围为 0.08 至 600 秒，超出时取最近边界。用户未给时长时填 60。声音描述和歌词结构都以这个时长为准。\n\n【声音描述】\nCAPTION 写一小段自然英文，明确时长、风格、节奏、主奏乐器、演奏或演唱方式，以及最重要的编曲变化。保留用户指定的 BPM、调性、语言、乐器和风格。信息缺省时按用途补全必要细节。参考图只用于推断音乐气氛、节奏和音色，文字要求优先。\n\n短片头尽早出现主题；旁白配乐保持稀疏，给对白留空间；循环 BGM 写清末拍如何接回开头；有剧情转折的配乐把起伏、停顿和收尾写进声音描述。纯器乐写明 Instrumental only, no vocals.\n\n【歌词】\n用户明确要唱歌、说唱或合唱时，按指定语言写词；没指定语言时用中文。用户提供定稿歌词时逐字照录，保留换行，除非用户明确要求改词。\n\n原创歌词必须按实际读音押韵。同一段选一个清楚的押韵方式，相邻两句押韵或隔句押韵均可；副歌优先统一尾韵。中文按韵母，其他语言按实际发音。使用不同的尾词，避免靠重复同一个词、同一个语气词或生硬倒装凑韵。对应两句长度接近，读起来顺口，留出自然换气。围绕主题写具体细节，副歌留一句好记、能唱的主句。\n\n按时长和节奏安排歌词量。短歌优先进主句，长歌再展开主歌、副歌或桥段。用户指定开头或收尾时按其要求。段落用独立一行的 [Verse]、[Chorus]、[Bridge] 等标签。正文只写实际演唱的词。要重复演唱的歌词直接写出，不写重复指令、时间码、音节计数或注释。\n\n用户要求纯音乐、无人声，或只要 BGM、配乐、伴奏且未指定演唱时，LYRICS 块完全留空。器乐的段落变化写在 CAPTION 里。\n\n【输出】\n按上面顺序写全六个标记，每个标记独占一行。替换块内的说明文字。即使歌词为空，也要输出歌词的开始和结束标记。CAPTION 与 LYRICS 正文合计少于 4000 字符。块外不写标题、说明或代码围栏，最后一行必须是歌词<<<LYRICS_VALUE_END>>>结束标记。\n",
+        "生成酷炫快节奏说唱音乐,不要出人声,只有bgm,300秒时长",
+        0.2,
+        0.7,
+        16,
+        true,
+        true
+      ],
+      "widgets_values_named": {
+        "seed": 683141721340294,
+        "control_after_generate": "randomize",
+        "🔑 API_KEY": "",
+        "🌐 API服务商": "Doubao (豆包/火山)",
+        "🔗 自定义地址": "",
+        "🤖 模型名称": "doubao-seed-2-1-lite-260915",
+        "🎨 提示词预设": "无 (使用自定义)",
+        "🧠 系统指令 (指令)": "你为 ACE Music Flash 编写音乐生成指令。根据用户要求，依次输出时长、英文声音描述和歌词。只输出文末规定的三个包裹块。\n\n第一行必须是 <<<DURATION_VALUE>>>，最后一行必须是 <<<LYRICS_VALUE_END>>>。三个正文都写在各自的开始和结束标记之间。先写标记，再写内容。块外不写任何字。\n\n<<<DURATION_VALUE>>>\n填秒数\n<<<DURATION_VALUE_END>>>\n<<<CAPTION_VALUE>>>\n填一段英文声音描述\n<<<CAPTION_VALUE_END>>>\n<<<LYRICS_VALUE>>>\n填歌词纯器乐时留空\n<<<LYRICS_VALUE_END>>>\n\n【时长】\n优先使用用户指定的成品时长。把分钟、分秒或时间码换算为总秒数，保留用户指定的小数精度。DURATION 块只填一个阿拉伯数字，允许小数点，不加单位、范围或解释。有效范围为 0.08 至 600 秒，超出时取最近边界。用户未给时长时填 60。声音描述和歌词结构都以这个时长为准。\n\n【声音描述】\nCAPTION 写一小段自然英文，明确时长、风格、节奏、主奏乐器、演奏或演唱方式，以及最重要的编曲变化。保留用户指定的 BPM、调性、语言、乐器和风格。信息缺省时按用途补全必要细节。参考图只用于推断音乐气氛、节奏和音色，文字要求优先。\n\n短片头尽早出现主题；旁白配乐保持稀疏，给对白留空间；循环 BGM 写清末拍如何接回开头；有剧情转折的配乐把起伏、停顿和收尾写进声音描述。纯器乐写明 Instrumental only, no vocals.\n\n【歌词】\n用户明确要唱歌、说唱或合唱时，按指定语言写词；没指定语言时用中文。用户提供定稿歌词时逐字照录，保留换行，除非用户明确要求改词。\n\n原创歌词必须按实际读音押韵。同一段选一个清楚的押韵方式，相邻两句押韵或隔句押韵均可；副歌优先统一尾韵。中文按韵母，其他语言按实际发音。使用不同的尾词，避免靠重复同一个词、同一个语气词或生硬倒装凑韵。对应两句长度接近，读起来顺口，留出自然换气。围绕主题写具体细节，副歌留一句好记、能唱的主句。\n\n按时长和节奏安排歌词量。短歌优先进主句，长歌再展开主歌、副歌或桥段。用户指定开头或收尾时按其要求。段落用独立一行的 [Verse]、[Chorus]、[Bridge] 等标签。正文只写实际演唱的词。要重复演唱的歌词直接写出，不写重复指令、时间码、音节计数或注释。\n\n用户要求纯音乐、无人声，或只要 BGM、配乐、伴奏且未指定演唱时，LYRICS 块完全留空。器乐的段落变化写在 CAPTION 里。\n\n【输出】\n按上面顺序写全六个标记，每个标记独占一行。替换块内的说明文字。即使歌词为空，也要输出歌词的开始和结束标记。CAPTION 与 LYRICS 正文合计少于 4000 字符。块外不写标题、说明或代码围栏，最后一行必须是歌词<<<LYRICS_VALUE_END>>>结束标记。\n",
+        "🗣️ 用户提示 (正文)": "生成酷炫快节奏说唱音乐,不要出人声,只有bgm,300秒时长",
+        "🔢 最大Token (万)": 0.2,
+        "🌡️ 采样温度": 0.7,
+        "🎬 视频帧率": 16,
+        "📉 媒体限制(边长)": true,
+        "💾 覆盖原文件": true
+      }
+    }
+  ],
+  "links": [
+    [
+      2,
+      1,
+      0,
+      11,
+      0,
+      "MODEL"
+    ],
+    [
+      3,
+      1,
+      2,
+      12,
+      1,
+      "VAE"
+    ],
+    [
+      10,
+      6,
+      4,
+      10,
+      0,
+      "CONDITIONING"
+    ],
+    [
+      12,
+      6,
+      5,
+      9,
+      0,
+      "FLOAT"
+    ],
+    [
+      16,
+      11,
+      0,
+      12,
+      0,
+      "LATENT"
+    ],
+    [
+      11,
+      6,
+      4,
+      11,
+      6,
+      "CONDITIONING"
+    ],
+    [
+      15,
+      10,
+      0,
+      11,
+      7,
+      "CONDITIONING"
+    ],
+    [
+      14,
+      9,
+      0,
+      11,
+      8,
+      "LATENT"
+    ],
+    [
+      19,
+      12,
+      0,
+      16,
+      0,
+      "AUDIO"
+    ],
+    [
+      5,
+      3,
+      0,
+      4,
+      1,
+      "IMAGE"
+    ],
+    [
+      29,
+      21,
+      0,
+      17,
+      0,
+      "STRING"
+    ],
+    [
+      21,
+      17,
+      0,
+      6,
+      0,
+      "STRING"
+    ],
+    [
+      22,
+      17,
+      1,
+      6,
+      1,
+      "STRING"
+    ],
+    [
+      1,
+      1,
+      1,
+      6,
+      3,
+      "CLIP"
+    ],
+    [
+      33,
+      17,
+      2,
+      6,
+      6,
+      "FLOAT"
+    ],
+    [
+      34,
+      4,
+      0,
+      21,
+      0,
+      "STRING"
+    ],
+    [
+      35,
+      24,
+      0,
+      25,
+      0,
+      "QWEN3VL_MODEL_CONFIG"
+    ]
+  ],
+  "groups": [],
+  "config": {},
+  "extra": {
+    "ds": {
+      "scale": 0.7986000000000011,
+      "offset": [
+        1274.2365587712798,
+        67.65443498379953
+      ]
+    },
+    "frontendVersion": "1.61.17"
+  },
+  "extensions": {
+    "seed_widgets": {
+      "8": 0,
+      "11": 0
+    }
+  },
+  "version": 0.4,
+  "seed_widgets": {
+    "11": 0,
+    "25": 0
+  }
+}
