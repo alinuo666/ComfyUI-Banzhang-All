@@ -47,6 +47,10 @@ The codes below are **donation QR codes**; the WeChat QR code in "Contact & Upda
 
 <a href="assets/h3-character-swap.png"><img src="assets/h3-character-swap.png" width="560" alt="H3 multi-character swap"></a>
 
+**Video Combine + Cinema Grader**: real-time WebGL2 color grading with film presets, 3D LUTs and live tone/color adjustments.
+
+<a href="assets/video-combine-grader.png"><img src="assets/video-combine-grader.png" width="560" alt="Video Combine cinema grader"></a>
+
 ## External Components & Licenses
 
 - **Model mirrors**: the author keeps all models required by this pack in one place, ready to download:
@@ -284,6 +288,10 @@ Please open a GitHub Issue and include your ComfyUI version plus the last lines 
 **H3 多角色替换**：SAM3 追踪与红／蓝／绿多角色遮罩，支持 ID 绑定、单人／多人输出与音频驱动模式。
 
 <a href="assets/h3-character-swap.png"><img src="assets/h3-character-swap.png" width="560" alt="H3 多角色替换"></a>
+
+**视频合并 ＋ 电影调色台**：WebGL2 实时调色，胶片预设、3D LUT 与曝光／色彩参数即时预览。
+
+<a href="assets/video-combine-grader.png"><img src="assets/video-combine-grader.png" width="560" alt="视频合并电影调色台"></a>
 
 ## 外部组件与许可说明
 
