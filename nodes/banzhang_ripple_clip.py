@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
+import threading
 
 import av
 from aiohttp import web
@@ -176,39 +178,61 @@ class BZ_RippleClip:
 # 三条都是阻塞式解码，一律丢线程池：在事件循环里开文件 / 解音频，整个 ComfyUI
 # 后端（含正在跑的队列）会一起卡住。
 
+# 专用隔离线程池：
+# - _INFO_POOL 专供轻量 /info（毫秒级），绝不被缩略图/波形重解码或 ComfyUI 公共池饿死；
+# - _MEDIA_POOL 专供 /thumbs 与 /wave，配合代际取消令牌：换视频或客户端断开时立刻中止旧解码。
+_INFO_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="bz_ripple_info")
+_MEDIA_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="bz_ripple_media")
+_CANCEL_LOCK = threading.Lock()
+_ACTIVE_CANCEL: dict[str, threading.Event] = {}
+
+
+def _next_cancel_event(kind: str) -> threading.Event:
+    """为同类重解码任务签发新取消令牌，并立刻中止仍在跑的上一代旧任务。"""
+    ev = threading.Event()
+    with _CANCEL_LOCK:
+        prev = _ACTIVE_CANCEL.get(kind)
+        if prev is not None:
+            prev.set()
+        _ACTIVE_CANCEL[kind] = ev
+    return ev
+
+
 @PromptServer.instance.routes.get("/banzhang/ripple/info")
 async def ripple_info(request):
+    loop = asyncio.get_running_loop()
+    video = request.query.get("video", "")
     try:
-        path = vd.video_path(request.query.get("video", ""))
+        path = await loop.run_in_executor(_INFO_POOL, vd.video_path, video)
     except (OSError, ValueError, av.error.FFmpegError) as error:
-        # 没选文件时 video_path 报的是「找不到视频或格式不支持：」—— 冒号后面是空的，
-        # 用户看不出「还没选」和「文件坏了」的区别，这里补全成一句中文。
         return web.json_response({"error": str(error) or "还没有选择视频文件。"}, status=404)
     try:
-        info = await asyncio.to_thread(vd.probe, path)
+        info = await loop.run_in_executor(_INFO_POOL, vd.probe, path)
     except (OSError, ValueError, av.error.FFmpegError) as error:
         return web.json_response({"error": "读不出这个视频：%s" % (error or type(error).__name__)}, status=500)
     except Exception as error:                       # noqa: BLE001  绝不让前端只看到裸 500
         return web.json_response({"error": "读视频异常：%s：%s" % (type(error).__name__, error)}, status=500)
-    # 注意：这里不再顺手算 geometry —— 面板每改一次参数都要重算，走 HTTP 反而慢，
-    # 前端那份镜像由 tests/py/_selftest_ripple.py 与后端对撞定值（20261124）。
     return web.json_response(info)
 
 
 @PromptServer.instance.routes.get("/banzhang/ripple/thumbs")
 async def ripple_thumbs(request):
     """整片均匀取样的缩略图横条（PNG 雪碧图）。URL 带素材指纹，可让浏览器长期缓存。"""
+    loop = asyncio.get_running_loop()
+    video = request.query.get("video", "")
     try:
-        path = vd.video_path(request.query.get("video", ""))
+        path = await loop.run_in_executor(_INFO_POOL, vd.video_path, video)
     except (OSError, ValueError, av.error.FFmpegError) as error:
         return web.json_response({"error": str(error) or "还没有选择视频文件。"}, status=404)
-    # 参数一律走 vd.int_arg：裸 int() 遇到 "8.5" / "NaN" / 空串就是 ValueError → 404，
-    # 而 404 的 JSON 喂给 <img> 只会触发 onerror，界面变成「永远生成中」。
     count = vd.int_arg(request.query, "count", rc.THUMB_DEFAULT, rc.THUMB_MIN, rc.THUMB_MAX)
     tile_w = vd.int_arg(request.query, "w", rc.THUMB_TILE_W, 16, 512)
     tile_h = vd.int_arg(request.query, "h", rc.THUMB_TILE_H, 9, 512)
+    cancel_ev = _next_cancel_event("thumbs")
     try:
-        body = await asyncio.to_thread(vd.thumb_strip, path, count, tile_w, tile_h)
+        body = await loop.run_in_executor(_MEDIA_POOL, vd.thumb_strip, path, count, tile_w, tile_h, cancel_ev)
+    except (asyncio.CancelledError, InterruptedError):
+        cancel_ev.set()
+        return web.json_response({"error": "缩略图请求已取消"}, status=499)
     except (OSError, ValueError, av.error.FFmpegError) as error:
         return web.json_response({"error": "缩略图没做出来：%s" % (error or type(error).__name__)}, status=500)
     except Exception as error:                       # noqa: BLE001
@@ -220,13 +244,19 @@ async def ripple_thumbs(request):
 @PromptServer.instance.routes.get("/banzhang/ripple/wave")
 async def ripple_wave(request):
     """音轨峰值（0..1，全片归一）。无音轨返回 audio=false，前端整条波形轨隐藏。"""
+    loop = asyncio.get_running_loop()
+    video = request.query.get("video", "")
     try:
-        path = vd.video_path(request.query.get("video", ""))
+        path = await loop.run_in_executor(_INFO_POOL, vd.video_path, video)
     except (OSError, ValueError, av.error.FFmpegError) as error:
         return web.json_response({"error": str(error) or "还没有选择视频文件。"}, status=404)
     buckets = vd.int_arg(request.query, "buckets", rc.WAVE_BUCKETS, 64, 8000)
+    cancel_ev = _next_cancel_event("wave")
     try:
-        payload = await asyncio.to_thread(vd.waveform_peaks, path, buckets)
+        payload = await loop.run_in_executor(_MEDIA_POOL, vd.waveform_peaks, path, buckets, cancel_ev)
+    except (asyncio.CancelledError, InterruptedError):
+        cancel_ev.set()
+        return web.json_response({"error": "波形请求已取消"}, status=499)
     except (OSError, ValueError, av.error.FFmpegError) as error:
         return web.json_response({"error": "波形没读出来：%s" % (error or type(error).__name__)}, status=500)
     except Exception as error:                       # noqa: BLE001

@@ -39,6 +39,14 @@ The codes below are **donation QR codes**; the WeChat QR code in "Contact & Upda
 
 <a href="assets/omni-model-loader.png"><img src="assets/omni-model-loader.png" width="560" alt="Omni Model Loader"></a>
 
+**Banzhang video loader**: video preview with frame-accurate scrubbing, audio waveform, resolution/bitrate readout and 17n+5 grid alignment.
+
+<a href="assets/video-loader.png"><img src="assets/video-loader.png" width="560" alt="Banzhang video loader"></a>
+
+**H3 multi-character swap**: SAM3 tracking with per-character red/blue/green masks, ID binding, single-person or multi-person output and audio-driven mode.
+
+<a href="assets/h3-character-swap.png"><img src="assets/h3-character-swap.png" width="560" alt="H3 multi-character swap"></a>
+
 ## External Components & Licenses
 
 - **Model mirrors**: the author keeps all models required by this pack in one place, ready to download:
@@ -268,6 +276,14 @@ Please open a GitHub Issue and include your ComfyUI version plus the last lines 
 **万能模型中枢**：UNet、CLIP、视频 VAE 与音频 VAE 四路加载集中在一个节点，并自动识别与路由。
 
 <a href="assets/omni-model-loader.png"><img src="assets/omni-model-loader.png" width="560" alt="万能模型中枢"></a>
+
+**班长视频加载器**：逐帧拖动预览、音频波形、分辨率／帧率／时长读出与 17n+5 网格对齐提示。
+
+<a href="assets/video-loader.png"><img src="assets/video-loader.png" width="560" alt="班长视频加载器"></a>
+
+**H3 多角色替换**：SAM3 追踪与红／蓝／绿多角色遮罩，支持 ID 绑定、单人／多人输出与音频驱动模式。
+
+<a href="assets/h3-character-swap.png"><img src="assets/h3-character-swap.png" width="560" alt="H3 多角色替换"></a>
 
 ## 外部组件与许可说明
 

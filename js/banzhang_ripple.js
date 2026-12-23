@@ -15,27 +15,28 @@ import {
 // 圆角胶片带、白色播放头、胶囊分段按钮、细滚动指示条。纵向只在这里定坐标。
 // 时间轴左右内缩：与下方 DOM 参数面板的卡片内容边对齐（截图实测：卡片左缘比旧时间轴再缩 14px，右缘 22px）。
 // 面板自己的宽度口径仍是 innerWidth()（PANEL_PAD），两者不是同一个数，别合并。
-const MARGIN = 28;
+const MARGIN = 22;
 const TRACK_R = 22;
-const PANEL_PAD = 14;
-const HEAD_TOP = 8;
-const HEAD_H = 24;                    // ▶ 播放键 + 选区时码 + 时长胶囊
+const PANEL_PAD = 12;
+const HEAD_TOP = 10;
+const HEAD_H = 26;                    // ▶ 播放键 + 选区时码 + 缩放控件 + 时长胶囊
 const TICK_TOP = HEAD_TOP + HEAD_H + 8;
 const TICK_H = 12;                    // 刻度标签行
-const THUMB_H = 40;                   // 缩略图带
-const WAVE_H = 20;                    // 波形带
+const THUMB_H = 42;                   // 缩略图带
+const WAVE_H = 22;                    // 波形带
 const BAND_H = THUMB_H + WAVE_H;      // 无音轨时缩略图独占整个 BAND_H
 const BAND_TOP = TICK_TOP + TICK_H + 4;
 const BAR_H = 6;                      // 视图滚动指示条（缩放后出现；命中区上下各放宽 6px）
 const BAR_TOP = BAND_TOP + BAND_H + 8;
 const HINT_TOP = BAR_TOP + BAR_H + 8;
-const HEIGHT = HINT_TOP + 16;
+const HEIGHT = HINT_TOP + 18;
 const HANDLE_W = 10;                  // 裁剪把手宽
-const FRAME_R = 6;                    // 胶片带 / 把手圆角
+const FRAME_R = 7;                    // 胶片带 / 把手圆角
 const UI = {
-    trim: "#FFD60A", trimInk: "rgba(58, 46, 0, 0.92)", accent: "#0A84FF",
-    warn: "#FF9F0A", error: "#FF6961", dim: "rgba(0, 0, 0, 0.56)", playhead: "#FFFFFF",
-    wave: "rgba(255, 255, 255, 0.62)", fill: "rgba(255, 255, 255, 0.10)", fillOn: "rgba(255, 255, 255, 0.20)",
+    trim: "#FFD60A", trimInk: "rgba(58, 46, 0, 0.92)", accent: "#5B6BFF",
+    warn: "#F59E0B", error: "#EF4444", dim: "rgba(15, 17, 23, 0.56)", playhead: "#FFFFFF",
+    waveLight: "rgba(91, 107, 255, 0.88)", waveDark: "rgba(122, 136, 255, 0.88)",
+    fill: "rgba(255, 255, 255, 0.10)", fillOn: "rgba(255, 255, 255, 0.20)",
 };
 const FONT_STACK = '-apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei UI", sans-serif';
 const font = (size, weight = 400) => `${weight} ${size}px ${FONT_STACK}`;
@@ -47,8 +48,9 @@ const SAVED = ["window_start", ...SETTINGS];
 const AUTO_FRAMING = "wn_auto_framing";
 const W_KEY = "wn_width";             // 宽度是唯一记忆的真值，高度永远推导
 const V_KEY = "wn_view";              // 缩放视图 [start, frames]
+const THEME_KEY = "bz_ripple_theme";  // 方案 B 主题：light（柔光白瓷）| dark（电影暗室）
 const MIN_W = 340;
-const DEFAULT_W = 460;
+const DEFAULT_W = 660;
 
 const widgetOf = (node, name) => node.widgets?.find((widget) => widget.name === name);
 const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
@@ -118,23 +120,26 @@ function installRipple(node) {
     }
     const state = {
         info: null, video: "", request: 0, player: null, playing: false, pendingSeek: null,
+        loadingInfo: false, infoMs: 0, thumbMs: 0, waveMs: 0,
         thumbs: null, thumbsToken: "", thumbRequest: 0, thumbObjectUrl: "",
         wave: null, waveLoading: false, waveError: "", waveRequest: 0, thumbTimer: 0,
         infoAbort: null, thumbAbort: null, waveAbort: null,
         infoSwitchTimer: 0, infoRetryTimer: 0,
         view: { start: 0, frames: 0 }, drag: null, dragPreview: null,
         customMP: false, cropEditing: false, cropRatio: "Original", cropDrag: null,
-        panelHeight: 110, renderQueued: false, removed: false,
-        // 上一张「已解码好」的缩略图条。换档（拖宽 / 缩放）时新条还在路上，靠它垫着画，
-        // 免得整条时间轴在空窗里刷成灰底「生成中」；换素材时必须作废（见 resetSourceVisuals）。
+        panelHeight: 160, renderQueued: false, removed: false,
         thumbCarry: null,
-        // 失败原因绑在「源片」上，不绑在某一次请求上：节点创建时宽度会被纠正（672→460），
-        // 于是连发两次 thumbs 请求，后一次的 slot 一建立就把前一次的 error 冲掉，界面永远
-        // 停在「缩略图生成中…」——看着像慢，其实是坏了，用户和 AI 都分不清（2026-11-24）。
         thumbError: "",
         theme: null, themeAt: 0, wheelEl: null, offWheel: null, previewObservers: [], buttons: [],
-        // 播放头（网格帧号）：播放时由 rAF 逐帧刷新，拖动时跟着把手/片段走（拖哪里预览就看哪里）。
         playhead: null, playRaf: 0,
+    };
+    const isDarkTheme = () => node.properties?.[THEME_KEY] === "dark";
+    const toggleTheme = () => {
+        node.properties ??= {};
+        node.properties[THEME_KEY] = isDarkTheme() ? "light" : "dark";
+        state.theme = null;
+        requestRender();
+        node.setDirtyCanvas?.(true, true);
     };
     for (const name of SAVED) hideWidget(widgetOf(node, name));
 
@@ -239,18 +244,43 @@ function installRipple(node) {
     }
 
     function theme() {
-        const now = performance.now();
-        if (state.theme && now - state.themeAt < 500) return state.theme;
-        const styles = getComputedStyle(panel);
-        state.theme = {
-            text: styles.color || "#dedee3",
-            muted: (styles.getPropertyValue("--ripple-muted") || "#a4a4ad").trim(),
-            track: (styles.getPropertyValue("--ripple-surface") || "#25262b").trim(),
-            line: (styles.getPropertyValue("--ripple-border") || "#45464c").trim(),
-            accent: "#82b3ff",
+        const dark = isDarkTheme();
+        if (dark) {
+            return {
+                dark: true,
+                card: "#1B1E28",
+                cardBorder: "rgba(255, 255, 255, 0.09)",
+                text: "#F4F6FB",
+                muted: "#8E95A8",
+                track: "#12141B",
+                waveBg: "rgba(9, 11, 16, 0.55)",
+                wave: UI.waveDark,
+                pillBg: "rgba(255, 255, 255, 0.08)",
+                pillInk: "#CBD5E1",
+                playBg: "#5B6BFF",
+                playInk: "#FFFFFF",
+                barTrack: "rgba(255, 255, 255, 0.10)",
+                barThumb: "rgba(255, 255, 255, 0.42)",
+                barThumbActive: "rgba(255, 255, 255, 0.72)",
+            };
+        }
+        return {
+            dark: false,
+            card: "#FFFFFF",
+            cardBorder: "rgba(22, 24, 31, 0.09)",
+            text: "#16181F",
+            muted: "#64748B",
+            track: "#E9EDF5",
+            waveBg: "#F1F4FA",
+            wave: UI.waveLight,
+            pillBg: "#F1F4F9",
+            pillInk: "#475569",
+            playBg: "#16181F",
+            playInk: "#FFFFFF",
+            barTrack: "rgba(22, 24, 31, 0.09)",
+            barThumb: "rgba(91, 107, 255, 0.45)",
+            barThumbActive: "rgba(91, 107, 255, 0.80)",
         };
-        state.themeAt = now;
-        return state.theme;
     }
 
     // ── 源片素材：缩略图横条 / 波形峰值（只与文件有关，与选区无关）────────
@@ -335,7 +365,8 @@ function installRipple(node) {
         state.thumbs = slot;
         // 走 fetch 而不是直接给 Image 赋值 src：Image 的 onerror 不给状态码、也读不到
         // 后端那句中文原因，失败时界面只能永远显示「生成中」（本次误判就是这么来的）。
-        fetchWithTimeout(query, "thumbAbort", 20000)
+        const t0 = performance.now();
+        fetchWithTimeout(query, "thumbAbort", 25000)
             .then(async (response) => {
                 if (!response.ok) {
                     let reason = "";
@@ -361,6 +392,7 @@ function installRipple(node) {
                 slot.image = image; slot.ready = true; slot.error = "";
                 state.thumbCarry = image;     // 留作下一次换档的垫图
                 state.thumbError = "";        // 取成了就把之前的失败一并销掉
+                state.thumbMs = Math.max(1, Math.round(performance.now() - t0));
                 requestRender();
             })
             .catch((error) => {
@@ -383,7 +415,8 @@ function installRipple(node) {
         const request = ++state.waveRequest;
         state.waveLoading = true;
         state.waveError = "";
-        fetchWithTimeout(`/banzhang/ripple/wave?video=${encodeURIComponent(video)}&buckets=${WAVE_BUCKETS}&v=${encodeURIComponent(token)}`, "waveAbort", 20000)
+        const t0 = performance.now();
+        fetchWithTimeout(`/banzhang/ripple/wave?video=${encodeURIComponent(video)}&buckets=${WAVE_BUCKETS}&v=${encodeURIComponent(token)}`, "waveAbort", 25000)
             .then((response) => response.json().then((data) => ({ ok: response.ok, data })).catch(() => ({ ok: false, data: { error: `后端返回 HTTP ${response.status}，且不是 JSON。` } })))
             .then(({ ok, data }) => {
                 state.waveLoading = false;      // 一律先复位：以前这条 return 前不复位，
@@ -393,6 +426,7 @@ function installRipple(node) {
                     state.waveError = String(data?.error || "波形读取失败。").slice(0, 90);
                 } else {
                     state.wave = data;
+                    state.waveMs = Math.max(1, Math.round(performance.now() - t0));
                 }
                 requestRender();
             })
@@ -736,11 +770,16 @@ function installRipple(node) {
         const request = ++state.request;
         state.video = video;
         state.info = null;
+        state.loadingInfo = Boolean(video);
+        state.infoMs = 0;
+        state.thumbMs = 0;
+        state.waveMs = 0;
         resetSourceVisuals();
         state.view = { start: 0, frames: 0 };
         requestRender();
         if (!video) return;
-        fetchWithTimeout(`/banzhang/ripple/info?video=${encodeURIComponent(video)}`, "infoAbort", 12000)
+        const t0 = performance.now();
+        fetchWithTimeout(`/banzhang/ripple/info?video=${encodeURIComponent(video)}`, "infoAbort", 15000)
             .then(async (response) => ({ ok: response.ok, aborted: false, timeout: false, data: await response.json().catch(() => ({})) }))
             .catch((error) => ({
                 ok: false,
@@ -750,7 +789,7 @@ function installRipple(node) {
             }))
             .then(({ ok, aborted, timeout, data }) => {
                 if (aborted || request !== state.request || state.removed) return;
-                const maxRetry = timeout ? 0 : 3;
+                const maxRetry = timeout ? 0 : 2;
                 if (!ok && attempt < maxRetry) {
                     state.infoRetryTimer = setTimeout(() => {
                         state.infoRetryTimer = 0;
@@ -758,6 +797,8 @@ function installRipple(node) {
                     }, 300 * (attempt + 1));
                     return;
                 }
+                state.loadingInfo = false;
+                state.infoMs = Math.max(1, Math.round(performance.now() - t0));
                 state.info = ok ? data : { error: data.error || "读不出这个视频。" };
                 if (!state.info.error) {
                     restoreView();
@@ -769,6 +810,23 @@ function installRipple(node) {
                 findExisting();
                 updateCropOverlay();
             });
+    }
+
+    function reloadAll() {
+        const video = widgetOf(node, "video")?.value || state.video;
+        if (!video) return;
+        fetchInfo(video, 0);
+    }
+
+    function stepVideo(delta) {
+        const combo = node.widgets?.find((w) => isFileCombo(w));
+        const values = Array.isArray(combo?.options?.values) ? combo.options.values.filter(Boolean) : [];
+        if (!combo || values.length < 2) return;
+        const idx = values.indexOf(combo.value);
+        const nextIdx = idx < 0 ? 0 : (idx + delta + values.length) % values.length;
+        const nextVal = values[nextIdx];
+        combo.value = nextVal;
+        combo.callback?.(nextVal, app.canvas, node);
     }
 
     // 连续点击 ◀ ▶ 快翻视频时短防抖：立刻中止旧请求并刷新「读取中」，停手 150ms 后才向后端发解码。
@@ -824,12 +882,60 @@ function installRipple(node) {
         return el("div", { class: "ripple-field" }, el("span", { class: "ripple-label" }, title), ...children);
     }
 
+    function headerBar() {
+        const hasErr = Boolean(state.info?.error || state.thumbError || state.waveError);
+        const loading = Boolean(state.loadingInfo || (state.info && !state.info.error && !state.thumbs?.ready && !state.thumbError));
+        const pillCls = hasErr ? "ripple-status-pill is-error"
+            : loading ? "ripple-status-pill is-loading"
+            : "ripple-status-pill";
+        const pillText = state.info?.error ? "后端异常"
+            : loading ? "读取中…"
+            : state.info ? "热态就绪" : "待选视频";
+        return el("div", { class: "ripple-header" },
+            el("div", { class: "ripple-brand" },
+                el("span", { class: "ripple-title" }, "🎬 班长视频加载器"),
+                el("span", { class: "ripple-sub" }, "H3 涟漪 · 24fps 帧网格")),
+            el("div", { class: "ripple-head-actions" },
+                el("span", { class: pillCls }, el("span", { class: "dot" }), pillText),
+                state.video ? el("button", {
+                    type: "button", class: "ripple-pill-btn", "data-ripple-focus": "reload-btn",
+                    title: "重新读取当前视频信息、缩略图与波形",
+                    onclick: reloadAll,
+                }, "↻ 重试") : null,
+                el("button", {
+                    type: "button", class: "ripple-pill-btn", "data-ripple-focus": "theme-btn",
+                    title: "切换柔光白瓷 / 电影暗室主题",
+                    onclick: toggleTheme,
+                }, isDarkTheme() ? "☀ 白瓷" : "☾ 暗室")));
+    }
+
+    function consoleBar() {
+        const err = state.info?.error || state.thumbError || state.waveError;
+        const loading = Boolean(state.loadingInfo || (state.info && !state.info.error && !state.thumbs?.ready && !state.thumbError));
+        const totalMs = state.thumbMs || state.infoMs || 0;
+        const statusText = err ? `⚠ ${String(err).slice(0, 72)}`
+            : loading ? "正在异步解码源片与时间轴素材…"
+            : state.info ? `关键帧直寻引擎 · ${totalMs ? (totalMs / 1000).toFixed(2) + "s 就绪" : "缓存命中"} · 拖入预览可上传`
+            : "将视频拖入上方预览区，或在下拉框选择素材";
+        const healthCls = err ? "ripple-health-bars is-err"
+            : loading ? "ripple-health-bars is-loading"
+            : state.info ? "ripple-health-bars is-ok" : "ripple-health-bars";
+        return el("div", { class: "ripple-console" },
+            el("div", { class: "ripple-console-left" },
+                el("code", {}, ">_"),
+                el("span", { class: "ripple-console-text", title: statusText }, statusText)),
+            el("div", { class: healthCls, "aria-hidden": "true" },
+                el("i"), el("i"), el("i"), el("i"), el("i"), el("i")));
+    }
+
     function summaryCard(now, canvas, sourceLimited) {
         const chip = (text, extra = "") => el("span", { class: `ripple-chip${extra}` }, text);
         const shortened = now.requested > now.length;
         return el("div", { class: "ripple-summary" },
-            el("div", { class: "ripple-summary-time" },
-                el("strong", {}, (now.length / FPS).toFixed(2)), el("span", {}, "秒"),
+            el("div", { class: "ripple-summary-top" },
+                el("div", { class: "ripple-summary-time" },
+                    el("strong", {}, (now.length / FPS).toFixed(2)), el("span", {}, "秒"),
+                    shortened ? chip("已自动缩短", " is-warn") : null),
                 now.available >= H3_MIN_FRAMES ? el("button", {
                     type: "button", class: "ripple-btn", "data-ripple-focus": "full-range",
                     onclick: () => {
@@ -838,8 +944,7 @@ function installRipple(node) {
                         setValue(node, "window_start", 0);
                         remember(node); syncPreviewFrame(); requestRender(); node.setDirtyCanvas?.(true, true);
                     },
-                }, "全片") : null,
-                shortened ? chip("已自动缩短", " is-warn") : null),
+                }, "全片") : null),
             el("div", { class: "ripple-chips" },
                 chip(`${now.length} 帧`), chip(`${FPS} fps`),
                 chip(`${canvas.width} × ${canvas.height}`),
@@ -857,18 +962,33 @@ function installRipple(node) {
         const rawFrames = fpsVal && durVal ? Math.round(durVal * fpsVal) : (Number(info.grid_frames) || 0);
         const gridN = Number(info.grid_frames) || 0;
         const framesText = (gridN && Math.abs(rawFrames - gridN) > 1)
-            ? `${rawFrames} 帧 (24p: ${gridN})`
+            ? `${rawFrames} 帧 (24p:${gridN})`
             : `${rawFrames} 帧`;
+        const combo = node.widgets?.find((w) => isFileCombo(w));
+        const count = Array.isArray(combo?.options?.values) ? combo.options.values.filter(Boolean).length : 0;
+        const shortName = String(state.video || "未选择视频").split(/[\\/]/).pop();
         const item = (k, v) => el("div", { class: "ripple-info-item" },
             el("span", { class: "ripple-info-k" }, k),
-            el("span", { class: "ripple-info-v" }, v));
-        return el("div", { class: "ripple-source-info" },
+            el("span", { class: "ripple-info-v", title: v }, v));
+        return el("div", { class: "ripple-card" },
             el("div", { class: "ripple-source-head" },
-                el("span", { class: "ripple-label" }, "源视频参数"),
-                el("span", { class: "ripple-chip" }, info.audio ? "有音轨" : "无音轨")),
+                el("span", { class: "ripple-label" }, "源片监视与体检"),
+                el("span", { class: info.audio ? "ripple-chip is-lime" : "ripple-chip" }, info.audio ? "有音轨" : "无音轨")),
+            el("div", { class: "ripple-filebar" },
+                el("button", {
+                    type: "button", class: "ripple-nav-btn", title: "上一个视频",
+                    ...(count < 2 ? { disabled: "true" } : {}),
+                    onclick: () => stepVideo(-1),
+                }, "◀"),
+                el("span", { class: "ripple-filename", title: state.video || "" }, shortName),
+                el("button", {
+                    type: "button", class: "ripple-nav-btn", title: "下一个视频",
+                    ...(count < 2 ? { disabled: "true" } : {}),
+                    onclick: () => stepVideo(1),
+                }, "▶")),
             el("div", { class: "ripple-info-grid" },
-                item("尺寸", `${info.width} × ${info.height}`),
-                item("帧率", fpsText),
+                item("原始尺寸", `${info.width} × ${info.height}`),
+                item("原始帧率", fpsText),
                 item("总时长", durText),
                 item("总帧数", framesText)));
     }
@@ -889,7 +1009,7 @@ function installRipple(node) {
         const preset = outputWidth && outputHeight ? "custom"
             : [0.25, 0.5, 1].includes(value) ? String(value) : (isSource ? "source" : "custom");
         const size = field("输出分辨率", segmented("size",
-            [["0.25", "0.25 MP"], ["0.5", "0.5 MP"], ["1", "1 MP"], ["source", "原始尺寸"], ["custom", "自定义"]],
+            [["0.25", "0.25 MP"], ["0.5", "0.5 MP"], ["1", "1 MP"], ["source", "原尺寸"], ["custom", "自定义"]],
             state.customMP ? "custom" : preset, (picked) => {
                 if (picked === "custom") { state.customMP = true; requestRender(); }
                 else if (picked === "source") {
@@ -936,7 +1056,7 @@ function installRipple(node) {
                 type: "button", class: state.cropEditing ? "ripple-btn is-primary" : "ripple-btn",
                 "data-ripple-focus": "crop-edit",
                 onclick: () => { state.cropEditing = !state.cropEditing; updateCropOverlay(); requestRender(); },
-            }, state.cropEditing ? "完成" : "在预览上调整裁剪框"));
+            }, state.cropEditing ? "完成裁剪" : "在预览上调整裁剪框"));
             if (state.cropEditing) controls.append(segmented("crop-aspect",
                 ["Original", "16:9", "9:16", "1:1", "Custom"].map((item) => [item, CROP_LABELS[item]]),
                 state.cropRatio, (picked) => {
@@ -953,34 +1073,53 @@ function installRipple(node) {
         const uncapped = safeGeometry({ allow_upscale: true });
         const sourceLimited = !config.allow_upscale && !uncapped.error
             && (uncapped.width > canvas.width || uncapped.height > canvas.height);
-        const group = el("div", { class: "ripple-sizing" }, summaryCard(now, canvas, sourceLimited), sourceInfoCard());
-        if (now.requested > now.length) group.append(callout(
-            `此处只放得下 ${now.length} 帧（你要 ${(now.requested / FPS).toFixed(2)} 秒）；源片剩 ${((now.available - now.intent) / FPS).toFixed(2)} 秒，往左挪可以保住长度。`));
-        if (now.short) group.append(callout("源片按 24fps 不足 5 帧，H3 至少需要 5 帧，换一段更长的素材。"));
-        group.append(el("div", { class: "ripple-settings" }, size, framing));
-        return group;
+
+        const rightCard = el("div", { class: "ripple-card" },
+            summaryCard(now, canvas, sourceLimited),
+            size,
+            framing,
+            now.requested > now.length
+                ? callout(`此处仅放得下 ${now.length} 帧（要求 ${(now.requested / FPS).toFixed(2)} 秒）；往左挪选区可保住完整时长。`)
+                : now.short
+                    ? callout("源片按 24fps 不足 5 帧，H3 至少需要 5 帧，请换更长素材。")
+                    : el("div", { class: "ripple-grid-ok" },
+                        el("span", { class: "ok-dot" }),
+                        el("span", {}, `帧网格已对齐 17n+5 · 起点第 ${now.start} 帧`)));
+
+        return el("div", { class: "ripple-bento" }, sourceInfoCard(), rightCard);
     }
 
     function renderPanel() {
         const now = base();
         const focusKey = panel.contains(document.activeElement) ? document.activeElement?.dataset.rippleFocus : null;
+        const w = node.size?.[0] || DEFAULT_W;
+        panel.className = `bz-ripple-panel${isDarkTheme() ? " is-dark" : ""}${w < 480 ? " is-narrow" : ""}`;
         content.replaceChildren();
+        content.append(headerBar());
         if (!state.info || state.info.error) {
-            content.append(el("div", { class: "ripple-empty" },
-                el("strong", {}, state.info?.error ? "视频不可用" : "先准备一段短视频"),
-                el("span", {}, state.info?.error ?? "在上方上传视频，拖时间轴选好片段。")));
+            const isErr = Boolean(state.info?.error);
+            content.append(el("div", { class: isErr ? "ripple-empty is-err" : "ripple-empty" },
+                el("strong", {}, isErr ? "视频加载失败" : state.video ? "正在读取视频信息…" : "先准备一段短视频"),
+                el("span", { class: isErr ? "ripple-meta is-err" : "ripple-meta" },
+                    state.info?.error ?? (state.video ? `正在读取 ${state.video}，请稍候…` : "将视频直接拖入上方预览区，或在下方文件框中选择素材。")),
+                isErr && state.video ? el("button", {
+                    type: "button", class: "ripple-btn is-primary", onclick: reloadAll,
+                }, "↻ 重新加载视频") : null));
+            content.append(consoleBar());
             applyHeight();
             return;
         }
         const canvas = geometry();
         if (!canvas) {
-            content.append(el("div", { class: "ripple-empty" },
+            content.append(el("div", { class: "ripple-empty is-err" },
                 el("strong", {}, "输出尺寸参数有误"),
                 el("span", { class: "ripple-meta is-warn" }, "⚠ " + safeGeometry().error)));
+            content.append(consoleBar());
             applyHeight();
             return;
         }
         content.append(sizingControls(now, canvas));
+        content.append(consoleBar());
         updateCropOverlay();
         applyHeight();
         if (focusKey) panel.querySelector(`[data-ripple-focus="${focusKey}"]`)?.focus({ preventScroll: true });
@@ -1038,30 +1177,59 @@ function installRipple(node) {
             ctx.textBaseline = "middle";
             state.buttons = [];
 
-            // ── 第一行：▶ 播放键 · 选区时码 · 时长胶囊 ──
+            // ── 方案 B 全宽时间轴卡片底板（严格约束在 layout 范围内，绝不越界）──
+            ctx.fillStyle = t.card;
+            roundRect(ctx, layout.left, 2, layout.width, HEIGHT - 4, 12);
+            ctx.fill();
+            ctx.strokeStyle = t.cardBorder;
+            ctx.lineWidth = 1;
+            ctx.stroke();
+
+            // ── 第一行：▶ 播放键 · 选区时码 · 缩放胶囊 · 时长胶囊 ──
             const headMid = HEAD_TOP + HEAD_H / 2;
-            let textX = MARGIN;
-            if (ready && state.player) { drawPlayButton(ctx, MARGIN, HEAD_TOP, HEAD_H, t); textX += HEAD_H + 8; }
+            const padX = 10;
+            const innerL = layout.left + padX;
+            const innerR = right - padX;
+            let textX = innerL;
+            if (ready && state.player) { drawPlayButton(ctx, innerL, HEAD_TOP, HEAD_H, t); textX += HEAD_H + 8; }
             const range = ready && now.length
                 ? `${timecode(now.start / FPS)} – ${timecode((now.start + now.length) / FPS)}` : "选取片段";
-            ctx.font = font(13, 600); ctx.fillStyle = t.text; ctx.textAlign = "left";
+            ctx.font = font(13, 700); ctx.fillStyle = t.text; ctx.textAlign = "left";
             const rangeW = ctx.measureText(range).width;
             ctx.fillText(range, textX, headMid);
             if (ready && now.length) {
                 const shortened = now.requested > now.length;
                 const pill = `${(now.length / FPS).toFixed(2)} 秒 · ${now.length} 帧${shortened ? " · 已缩短" : ""}`;
-                ctx.font = font(11, 500);
-                const pillW = ctx.measureText(pill).width + 16, pillH = HEAD_H - 6;
-                if (textX + rangeW + 10 + pillW <= right) {     // 窄了就不画，绝不压住时码
-                    ctx.fillStyle = shortened ? "rgba(255, 159, 10, 0.18)" : UI.fill;
-                    roundRect(ctx, right - pillW, HEAD_TOP + 3, pillW, pillH, pillH / 2); ctx.fill();
-                    ctx.fillStyle = shortened ? UI.warn : t.muted; ctx.textAlign = "center";
-                    ctx.fillText(pill, right - pillW / 2, headMid + 0.5);
+                ctx.font = font(11, 600);
+                const pillW = ctx.measureText(pill).width + 16, pillH = HEAD_H - 4;
+                let cursorR = innerR;
+                if (textX + rangeW + 10 + pillW <= cursorR) {
+                    ctx.fillStyle = shortened ? "rgba(245, 158, 11, 0.16)" : t.pillBg;
+                    roundRect(ctx, cursorR - pillW, HEAD_TOP + 2, pillW, pillH, pillH / 2); ctx.fill();
+                    ctx.fillStyle = shortened ? UI.warn : t.pillInk; ctx.textAlign = "center";
+                    ctx.fillText(pill, cursorR - pillW / 2, headMid + 0.5);
+                    cursorR -= pillW + 6;
+                }
+                // 宽裕时在时长胶囊左侧放置「− 1.0x +」快捷缩放控件
+                const zf = zoomFactor(now.available, view);
+                const zLabel = `${zf.toFixed(1)}x`;
+                const zW = 74;
+                if (textX + rangeW + 12 + zW <= cursorR) {
+                    const zx = cursorR - zW, zy = HEAD_TOP + 2;
+                    ctx.fillStyle = t.pillBg;
+                    roundRect(ctx, zx, zy, zW, pillH, pillH / 2); ctx.fill();
+                    ctx.fillStyle = t.text; ctx.textAlign = "center"; ctx.font = font(12, 600);
+                    ctx.fillText("−", zx + 12, headMid);
+                    ctx.fillText("+", zx + zW - 12, headMid);
+                    ctx.fillStyle = t.muted; ctx.font = font(10.5, 600);
+                    ctx.fillText(zLabel, zx + zW / 2, headMid + 0.5);
+                    state.buttons.push({ x: zx, y: zy, w: 22, h: pillH, run: () => zoomBy(1.35) });
+                    state.buttons.push({ x: zx + 22, y: zy, w: zW - 44, h: pillH, run: () => setView({ start: 0, frames: now.available }) });
+                    state.buttons.push({ x: zx + zW - 22, y: zy, w: 22, h: pillH, run: () => zoomBy(0.74) });
                 }
             }
 
             if (!ready) {
-                // 空态 / 读取中 / 出错：画一条占位胶片带，把状态写在带里（不要只剩一行小字）。
                 ctx.fillStyle = t.track;
                 roundRect(ctx, layout.left, BAND_TOP, layout.width, BAND_H, FRAME_R); ctx.fill();
                 ctx.textAlign = "center"; ctx.font = font(12, 500);
@@ -1073,9 +1241,7 @@ function installRipple(node) {
                 return;
             }
 
-            // 缩放只走 Ctrl/⌘+滚轮、+/- 键和下方滚动条（工具行已按用户要求去掉）。
             const zoomed = view.frames < now.available - 0.5;
-
             const waveOn = Boolean(state.wave?.audio && state.wave.peaks?.length);
             const thumbBand = waveOn ? THUMB_H : BAND_H;
 
@@ -1090,7 +1256,7 @@ function installRipple(node) {
                 ctx.fillText(timecode(s).replace(/\.00$/, ""), clamp(x, layout.left + 16, right - 16), TICK_TOP + TICK_H / 2);
             }
 
-            // ── 胶片带（圆角裁切）：缩略图 + 波形 + 选区外压暗 ──
+            // ── 胶片带（圆角裁切）：缩略图 + 品牌紫蓝波形 + 选区外压暗 ──
             const sx = layout.x(now.start), ex = layout.x(now.start + now.length);
             ctx.save();
             roundRect(ctx, layout.left, BAND_TOP, layout.width, BAND_H, FRAME_R); ctx.clip();
@@ -1101,7 +1267,7 @@ function installRipple(node) {
             drawThumbs(ctx, layout, view, now, thumbBand, t);
             ctx.restore();
             if (waveOn) {
-                ctx.fillStyle = "rgba(0, 0, 0, 0.28)";
+                ctx.fillStyle = t.waveBg;
                 ctx.fillRect(layout.left, BAND_TOP + thumbBand, layout.width, WAVE_H);
                 drawWave(ctx, layout, view, WAVE_H, t);
             }
@@ -1127,23 +1293,23 @@ function installRipple(node) {
 
             // ── 滚动指示条（只在放大后出现）──
             if (zoomed) {
-                ctx.fillStyle = UI.fill;
+                ctx.fillStyle = t.barTrack;
                 roundRect(ctx, layout.left, BAR_TOP, layout.width, BAR_H, BAR_H / 2); ctx.fill();
                 const ratio = view.frames / Math.max(1, now.available);
                 const barW = Math.max(28, layout.width * ratio);
                 const barX = layout.left + (layout.width - barW) * (view.start / Math.max(1, now.available - view.frames));
-                ctx.fillStyle = state.drag?.kind === "bar" ? "rgba(255, 255, 255, 0.62)" : "rgba(255, 255, 255, 0.36)";
+                ctx.fillStyle = state.drag?.kind === "bar" ? t.barThumbActive : t.barThumb;
                 roundRect(ctx, barX, BAR_TOP, barW, BAR_H, BAR_H / 2); ctx.fill();
                 this._bar = { x: barX, w: barW };
             }
 
-            // ── 提示行兼状态行：info / 波形失败把原因顶上来（缩略图失败另有带内红字）──
-            ctx.textAlign = "left"; ctx.font = font(11, 400);
+            // ── 提示行兼状态行：info / 波形失败把原因顶上来 ──
+            ctx.textAlign = "left"; ctx.font = font(10.5, 400);
             const problem = state.info?.error || state.waveError;
             ctx.fillStyle = problem ? UI.error : t.muted;
             ctx.fillText(problem ? `⚠ ${String(problem).slice(0, 90)}`
                 : "拖黄色把手改时长 · 拖中间挪位置 · Ctrl/⌘+滚轮缩放（双击滚动条还原）· ▶ 试听",
-                MARGIN, HINT_TOP + 7, layout.width);
+                innerL, HINT_TOP + 7, layout.width - padX * 2);
             ctx.restore();
         },
         mouse(event, pos) {
@@ -1301,9 +1467,9 @@ function installRipple(node) {
     }
 
     function drawPlayButton(ctx, x, y, size, t) {
-        ctx.fillStyle = state.playing ? UI.fillOn : UI.fill;
+        ctx.fillStyle = state.playing ? UI.accent : t.playBg;
         roundRect(ctx, x, y, size, size, size / 2); ctx.fill();
-        ctx.fillStyle = t.text;
+        ctx.fillStyle = t.playInk;
         const cx = x + size / 2, cy = y + size / 2;
         if (state.playing) {
             ctx.fillRect(cx - 4, cy - 5, 3, 10);
@@ -1422,7 +1588,7 @@ function installRipple(node) {
         const top = BAND_TOP + (wave.audio ? THUMB_H : 0);
         const mid = top + band / 2;
         const bands = waveBands(now.available, view, layout.width, state.info, wave);
-        ctx.fillStyle = UI.wave;
+        ctx.fillStyle = t.wave || UI.waveLight;
         for (let px = 0; px < layout.width; px++) {
             const i0 = bands[px * 2] ?? 0;
             const i1 = bands[px * 2 + 1] ?? (i0 + 1);
