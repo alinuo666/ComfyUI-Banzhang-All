@@ -1,0 +1,3570 @@
+{
+  "id": "faefe9f2-c592-409a-bfe3-75d844f26e4d",
+  "revision": 0,
+  "last_node_id": 155,
+  "last_link_id": 296,
+  "nodes": [
+    {
+      "id": 112,
+      "type": "UNETLoader",
+      "pos": [
+        4998.860634823231,
+        4024.92894474319
+      ],
+      "size": [
+        513.5592300278095,
+        93.30455767644025
+      ],
+      "flags": {
+        "disabled": false
+      },
+      "order": 0,
+      "mode": 0,
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.30.0",
+        "Node name for S&R": "UNETLoader",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        }
+      },
+      "inputs": [
+        {
+          "label": "UNET名称",
+          "name": "unet_name",
+          "type": "COMBO",
+          "widget": {
+            "name": "unet_name"
+          },
+          "link": null
+        },
+        {
+          "label": "剪枝类型",
+          "name": "weight_dtype",
+          "type": "COMBO",
+          "widget": {
+            "name": "weight_dtype"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "模型",
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            202
+          ]
+        }
+      ],
+      "widgets_values": [
+        "MiniMax-H3\\minimax_h3_hybrid_fl2va_ref2va_b25-49.safetensors",
+        "default"
+      ],
+      "widgets_values_named": {
+        "unet_name": "MiniMax-H3\\minimax_h3_hybrid_fl2va_ref2va_b25-49.safetensors",
+        "weight_dtype": "default"
+      }
+    },
+    {
+      "id": 113,
+      "type": "CLIPLoader",
+      "pos": [
+        4998.860634823231,
+        4173.415640155125
+      ],
+      "size": [
+        513.5592300278095,
+        116.73194361661035
+      ],
+      "flags": {
+        "disabled": false
+      },
+      "order": 1,
+      "mode": 0,
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.30.0",
+        "Node name for S&R": "CLIPLoader",
+        "models": [
+          {
+            "name": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+            "url": "https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+            "directory": "text_encoders"
+          }
+        ],
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        }
+      },
+      "inputs": [
+        {
+          "label": "CLIP名称",
+          "name": "clip_name",
+          "type": "COMBO",
+          "widget": {
+            "name": "clip_name"
+          },
+          "link": null
+        },
+        {
+          "label": "类型",
+          "name": "type",
+          "type": "COMBO",
+          "widget": {
+            "name": "type"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "CLIP",
+          "name": "CLIP",
+          "type": "CLIP",
+          "links": [
+            258
+          ]
+        }
+      ],
+      "widgets_values": [
+        "MiniMax-h3\\qwen3vl_32b_h3_ultra_uncensored_heretic_w4a8_hq_convrot.safetensors",
+        "minimax",
+        "default"
+      ],
+      "widgets_values_named": {
+        "clip_name": "MiniMax-h3\\qwen3vl_32b_h3_ultra_uncensored_heretic_w4a8_hq_convrot.safetensors",
+        "type": "minimax",
+        "device": "default"
+      }
+    },
+    {
+      "id": 114,
+      "type": "VAELoader",
+      "pos": [
+        4998.860634823231,
+        4345.329721507229
+      ],
+      "size": [
+        513.5592300278095,
+        58
+      ],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.45.0",
+        "Node name for S&R": "VAELoader"
+      },
+      "inputs": [
+        {
+          "label": "vae名称",
+          "name": "vae_name",
+          "type": "COMBO",
+          "widget": {
+            "name": "vae_name"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "VAE",
+          "type": "VAE",
+          "links": [
+            227,
+            259
+          ]
+        }
+      ],
+      "widgets_values": [
+        "minimax_h3_video_vae_int8_convrot.safetensors"
+      ],
+      "widgets_values_named": {
+        "vae_name": "minimax_h3_video_vae_int8_convrot.safetensors"
+      }
+    },
+    {
+      "id": 115,
+      "type": "BanZhang_VRAM_Guard",
+      "pos": [
+        5574.452166278288,
+        4024.92894474319
+      ],
+      "size": [
+        224.7356721713113,
+        58
+      ],
+      "flags": {},
+      "order": 12,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "BanZhang_VRAM_Guard",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        }
+      },
+      "inputs": [
+        {
+          "name": "🔣 任意输入",
+          "shape": 7,
+          "type": "*",
+          "link": 202
+        }
+      ],
+      "outputs": [
+        {
+          "name": "⚡ 智能输出",
+          "type": "*",
+          "links": [
+            280
+          ]
+        }
+      ],
+      "title": "🛡️ 显存守卫",
+      "widgets_values": [
+        0.2
+      ],
+      "widgets_values_named": {
+        "预留容量_GB": 0.2
+      }
+    },
+    {
+      "id": 116,
+      "type": "ModelAttentionBackend",
+      "pos": [
+        6092.1039819862135,
+        4024.92894474319
+      ],
+      "size": [
+        210,
+        58
+      ],
+      "flags": {},
+      "order": 17,
+      "mode": 0,
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.33.0",
+        "Node name for S&R": "ModelAttentionBackend",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        }
+      },
+      "inputs": [
+        {
+          "label": "模型",
+          "name": "model",
+          "type": "MODEL",
+          "link": 282
+        }
+      ],
+      "outputs": [
+        {
+          "label": "模型",
+          "name": "model",
+          "type": "MODEL",
+          "links": [
+            204
+          ]
+        }
+      ],
+      "widgets_values": [
+        "comfy kitchen attention"
+      ],
+      "widgets_values_named": {
+        "attention": "comfy kitchen attention"
+      }
+    },
+    {
+      "id": 118,
+      "type": "MiniMaxH3SigmaShift",
+      "pos": [
+        6337.54479166566,
+        4024.92894474319
+      ],
+      "size": [
+        210,
+        90
+      ],
+      "flags": {},
+      "order": 19,
+      "mode": 0,
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.36.0",
+        "Node name for S&R": "MiniMaxH3SigmaShift",
+        "ue_properties": {
+          "widget_ue_connectable": {
+            "shift_video": true,
+            "shift_audio": true
+          },
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        }
+      },
+      "inputs": [
+        {
+          "label": "模型",
+          "name": "model",
+          "type": "MODEL",
+          "link": 204
+        },
+        {
+          "label": "shift_video",
+          "name": "shift_video",
+          "type": "FLOAT",
+          "widget": {
+            "name": "shift_video"
+          },
+          "link": null
+        },
+        {
+          "label": "shift_audio",
+          "name": "shift_audio",
+          "type": "FLOAT",
+          "widget": {
+            "name": "shift_audio"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "MODEL",
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            279
+          ]
+        }
+      ],
+      "widgets_values": [
+        12,
+        3
+      ],
+      "widgets_values_named": {
+        "shift_video": 12,
+        "shift_audio": 3
+      }
+    },
+    {
+      "id": 121,
+      "type": "VAELoader",
+      "pos": [
+        4998.860634823231,
+        4458.511859242723
+      ],
+      "size": [
+        513.5592300278095,
+        59.28400725497613
+      ],
+      "flags": {
+        "disabled": false
+      },
+      "order": 3,
+      "mode": 0,
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.30.0",
+        "Node name for S&R": "VAELoader",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        }
+      },
+      "inputs": [
+        {
+          "label": "vae名称",
+          "name": "vae_name",
+          "type": "COMBO",
+          "widget": {
+            "name": "vae_name"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "VAE",
+          "type": "VAE",
+          "links": [
+            260
+          ]
+        }
+      ],
+      "title": "音频VAE",
+      "widgets_values": [
+        "minimax_h3_audio_vae_fp32.safetensors"
+      ],
+      "widgets_values_named": {
+        "vae_name": "minimax_h3_audio_vae_fp32.safetensors"
+      }
+    },
+    {
+      "id": 122,
+      "type": "CheckpointLoaderSimple",
+      "pos": [
+        4998.860634823231,
+        4572.978004233194
+      ],
+      "size": [
+        513.5592300278095,
+        98
+      ],
+      "flags": {},
+      "order": 4,
+      "mode": 0,
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.45.0",
+        "Node name for S&R": "CheckpointLoaderSimple"
+      },
+      "inputs": [
+        {
+          "label": "Checkpoint名称",
+          "name": "ckpt_name",
+          "type": "COMBO",
+          "widget": {
+            "name": "ckpt_name"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "模型",
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            256
+          ]
+        },
+        {
+          "label": "CLIP",
+          "name": "CLIP",
+          "type": "CLIP",
+          "links": [
+            257
+          ]
+        },
+        {
+          "label": "VAE",
+          "name": "VAE",
+          "type": "VAE",
+          "links": []
+        }
+      ],
+      "widgets_values": [
+        "sam3.1_multiplex_fp16.safetensors"
+      ],
+      "widgets_values_named": {
+        "ckpt_name": "sam3.1_multiplex_fp16.safetensors"
+      }
+    },
+    {
+      "id": 124,
+      "type": "LoadImage",
+      "pos": [
+        6199.184935097983,
+        4652.933707910331
+      ],
+      "size": [
+        270,
+        314.00000000000045
+      ],
+      "flags": {},
+      "order": 5,
+      "mode": 0,
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.46.0",
+        "Node name for S&R": "LoadImage",
+        "guhaiImageValue": "1_ref (1).png"
+      },
+      "inputs": [
+        {
+          "label": "图像",
+          "name": "image",
+          "type": "COMBO",
+          "widget": {
+            "name": "image"
+          },
+          "link": null
+        },
+        {
+          "label": "上传",
+          "name": "upload",
+          "type": "IMAGEUPLOAD",
+          "widget": {
+            "name": "upload"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "图像",
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            290
+          ]
+        },
+        {
+          "label": "遮罩",
+          "name": "MASK",
+          "type": "MASK",
+          "links": []
+        }
+      ],
+      "title": "参考图1",
+      "widgets_values": [
+        "3f39821234f933bfb495ce487e872967.jpeg",
+        "image"
+      ],
+      "widgets_values_named": {
+        "image": "3f39821234f933bfb495ce487e872967.jpeg",
+        "upload": "image"
+      },
+      "color": "#af3535",
+      "bgcolor": "rgba(24,24,27,.9)"
+    },
+    {
+      "id": 125,
+      "type": "LoadMoGeModel",
+      "pos": [
+        4998.860634823231,
+        4726.160141968689
+      ],
+      "size": [
+        513.5592300278095,
+        82
+      ],
+      "flags": {},
+      "order": 6,
+      "mode": 0,
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.46.0",
+        "Node name for S&R": "LoadMoGeModel"
+      },
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "MOGE_MODEL",
+          "type": "MOGE_MODEL",
+          "slot_index": 0,
+          "links": [
+            234
+          ]
+        }
+      ],
+      "title": "MoGe 法线模型",
+      "widgets_values": [
+        "moge_2_vits_normal.safetensors"
+      ],
+      "widgets_values_named": {
+        "model_name": "moge_2_vits_normal.safetensors"
+      }
+    },
+    {
+      "id": 127,
+      "type": "BanZhang_LoRA_VramSafe",
+      "pos": [
+        6604.932927916172,
+        4007.2184671141895
+      ],
+      "size": [
+        460.6985725871954,
+        220
+      ],
+      "flags": {},
+      "order": 21,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "BanZhang_LoRA_VramSafe",
+        "banzhang_lora_rows": "[{\"on\":true,\"file\":\"MiniMax-H3/4步电影高清化-v16.safetensors\",\"strength\":1,\"note\":\"\"},{\"on\":true,\"file\":\"MiniMax-H3控制/minimax_h3_指定人物区域替换character_swap_v1.0_preprocessor_map_fro099.safetensors\",\"strength\":1,\"note\":\"\"},{\"on\":false,\"file\":\"MiniMax-H3控制/minimax_h3_全身角色替换character_swap_v1.1_ref2va_fro.safetensors\",\"strength\":1,\"note\":\"\"}]",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        }
+      },
+      "inputs": [
+        {
+          "name": "模型",
+          "type": "MODEL",
+          "link": 279
+        }
+      ],
+      "outputs": [
+        {
+          "name": "模型",
+          "type": "MODEL",
+          "links": [
+            220
+          ]
+        }
+      ],
+      "widgets_values": [
+        "",
+        "[{\"on\":true,\"file\":\"MiniMax-H3/4步电影高清化-v16.safetensors\",\"strength\":1,\"note\":\"\"},{\"on\":true,\"file\":\"MiniMax-H3控制/minimax_h3_指定人物区域替换character_swap_v1.0_preprocessor_map_fro099.safetensors\",\"strength\":1,\"note\":\"\"},{\"on\":false,\"file\":\"MiniMax-H3控制/minimax_h3_全身角色替换character_swap_v1.1_ref2va_fro.safetensors\",\"strength\":1,\"note\":\"\"}]",
+        ""
+      ],
+      "widgets_values_named": {
+        "lora面板": "",
+        "LoRA配置": "[{\"on\":true,\"file\":\"MiniMax-H3/4步电影高清化-v16.safetensors\",\"strength\":1,\"note\":\"\"},{\"on\":true,\"file\":\"MiniMax-H3控制/minimax_h3_指定人物区域替换character_swap_v1.0_preprocessor_map_fro099.safetensors\",\"strength\":1,\"note\":\"\"},{\"on\":false,\"file\":\"MiniMax-H3控制/minimax_h3_全身角色替换character_swap_v1.1_ref2va_fro.safetensors\",\"strength\":1,\"note\":\"\"}]",
+        "模型强度": ""
+      }
+    },
+    {
+      "id": 128,
+      "type": "LoadImage",
+      "pos": [
+        6496.67928755313,
+        4652.933707910331
+      ],
+      "size": [
+        270,
+        314
+      ],
+      "flags": {},
+      "order": 7,
+      "mode": 0,
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.46.0",
+        "Node name for S&R": "LoadImage",
+        "guhaiImageValue": "001 (1).jpeg"
+      },
+      "inputs": [
+        {
+          "label": "图像",
+          "name": "image",
+          "type": "COMBO",
+          "widget": {
+            "name": "image"
+          },
+          "link": null
+        },
+        {
+          "label": "上传",
+          "name": "upload",
+          "type": "IMAGEUPLOAD",
+          "widget": {
+            "name": "upload"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "图像",
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            291
+          ]
+        },
+        {
+          "label": "遮罩",
+          "name": "MASK",
+          "type": "MASK",
+          "links": []
+        }
+      ],
+      "title": "参考图2",
+      "widgets_values": [
+        "001 (1).jpeg",
+        "image"
+      ],
+      "widgets_values_named": {
+        "image": "001 (1).jpeg",
+        "upload": "image"
+      },
+      "color": "#006691",
+      "bgcolor": "rgba(24,24,27,.9)"
+    },
+    {
+      "id": 129,
+      "type": "LoadImage",
+      "pos": [
+        6795.6315005033675,
+        4652.933707910331
+      ],
+      "size": [
+        270,
+        314
+      ],
+      "flags": {},
+      "order": 8,
+      "mode": 0,
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.46.0",
+        "Node name for S&R": "LoadImage",
+        "guhaiImageValue": "001 (1).png"
+      },
+      "inputs": [
+        {
+          "label": "图像",
+          "name": "image",
+          "type": "COMBO",
+          "widget": {
+            "name": "image"
+          },
+          "link": null
+        },
+        {
+          "label": "上传",
+          "name": "upload",
+          "type": "IMAGEUPLOAD",
+          "widget": {
+            "name": "upload"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "图像",
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            292
+          ]
+        },
+        {
+          "label": "遮罩",
+          "name": "MASK",
+          "type": "MASK",
+          "links": []
+        }
+      ],
+      "title": "参考图3",
+      "widgets_values": [
+        "001 (1).png",
+        "image"
+      ],
+      "widgets_values_named": {
+        "image": "001 (1).png",
+        "upload": "image"
+      },
+      "color": "#346434",
+      "bgcolor": "rgba(24,24,27,.9)"
+    },
+    {
+      "id": 130,
+      "type": "MiniMaxH3PreviewOverride",
+      "pos": [
+        7613.605885461026,
+        4045.0351814397764
+      ],
+      "size": [
+        469.38824417912474,
+        454
+      ],
+      "flags": {},
+      "order": 22,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "MiniMaxH3PreviewOverride",
+        "bz_h3_compact": true
+      },
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 220
+        }
+      ],
+      "outputs": [
+        {
+          "name": "模型",
+          "type": "MODEL",
+          "links": [
+            285
+          ]
+        }
+      ],
+      "widgets_values": [
+        960,
+        80,
+        true,
+        60,
+        4,
+        "MiniMax-H3-TAE.safetensors",
+        ""
+      ],
+      "widgets_values_named": {
+        "max_resolution": 960,
+        "jpeg_quality": 80,
+        "suppress_default_preview": true,
+        "preview_frames": 60,
+        "preview_fps": 4,
+        "vae_name": "MiniMax-H3-TAE.safetensors",
+        "h3_preview": ""
+      }
+    },
+    {
+      "id": 132,
+      "type": "KSampler",
+      "pos": [
+        8307.78546246759,
+        4045.0351814397764
+      ],
+      "size": [
+        213.87366940889797,
+        401.0929738218572
+      ],
+      "flags": {
+        "disabled": false
+      },
+      "order": 23,
+      "mode": 0,
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.30.0",
+        "Node name for S&R": "KSampler",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        }
+      },
+      "inputs": [
+        {
+          "label": "模型",
+          "name": "model",
+          "type": "MODEL",
+          "link": 285
+        },
+        {
+          "label": "随机种",
+          "name": "seed",
+          "type": "INT",
+          "widget": {
+            "name": "seed"
+          },
+          "link": null
+        },
+        {
+          "label": "步数",
+          "name": "steps",
+          "type": "INT",
+          "widget": {
+            "name": "steps"
+          },
+          "link": null
+        },
+        {
+          "label": "CFG",
+          "name": "cfg",
+          "type": "FLOAT",
+          "widget": {
+            "name": "cfg"
+          },
+          "link": null
+        },
+        {
+          "label": "采样器",
+          "name": "sampler_name",
+          "type": "COMBO",
+          "widget": {
+            "name": "sampler_name"
+          },
+          "link": null
+        },
+        {
+          "label": "调度器",
+          "name": "scheduler",
+          "type": "COMBO",
+          "widget": {
+            "name": "scheduler"
+          },
+          "link": null
+        },
+        {
+          "label": "正面提示词",
+          "name": "positive",
+          "type": "CONDITIONING",
+          "link": 267
+        },
+        {
+          "label": "负面提示词",
+          "name": "negative",
+          "type": "CONDITIONING",
+          "link": 223
+        },
+        {
+          "label": "Latent",
+          "name": "latent_image",
+          "type": "LATENT",
+          "link": 269
+        },
+        {
+          "label": "降噪",
+          "name": "denoise",
+          "type": "FLOAT",
+          "widget": {
+            "name": "denoise"
+          },
+          "link": null
+        },
+        {
+          "name": "sigmas",
+          "shape": 7,
+          "type": "SIGMAS",
+          "link": 286
+        }
+      ],
+      "outputs": [
+        {
+          "label": "Latent",
+          "name": "LATENT",
+          "type": "LATENT",
+          "links": [
+            228
+          ]
+        }
+      ],
+      "widgets_values": [
+        1,
+        "fixed",
+        5,
+        1,
+        "lcm",
+        "beta",
+        1
+      ],
+      "widgets_values_named": {
+        "seed": 1,
+        "control_after_generate": "fixed",
+        "steps": 5,
+        "cfg": 1,
+        "sampler_name": "lcm",
+        "scheduler": "beta",
+        "denoise": 1
+      }
+    },
+    {
+      "id": 133,
+      "type": "ConditioningZeroOut",
+      "pos": [
+        8106.480298418552,
+        4121.035181439776
+      ],
+      "size": [
+        140,
+        26
+      ],
+      "flags": {},
+      "order": 20,
+      "mode": 0,
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.46.0",
+        "Node name for S&R": "ConditioningZeroOut"
+      },
+      "inputs": [
+        {
+          "label": "条件",
+          "name": "conditioning",
+          "type": "CONDITIONING",
+          "link": 268
+        }
+      ],
+      "outputs": [
+        {
+          "label": "条件",
+          "name": "CONDITIONING",
+          "type": "CONDITIONING",
+          "links": [
+            223
+          ]
+        }
+      ]
+    },
+    {
+      "id": 134,
+      "type": "BanZhang_H3VAEDecodeFast",
+      "pos": [
+        8549.711079184419,
+        4045.0351814397764
+      ],
+      "size": [
+        210,
+        102
+      ],
+      "flags": {
+        "disabled": false
+      },
+      "order": 24,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "BanZhang_H3VAEDecodeFast"
+      },
+      "inputs": [
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": 227
+        },
+        {
+          "name": "潜空间",
+          "type": "LATENT",
+          "link": 228
+        }
+      ],
+      "outputs": [
+        {
+          "name": "图像",
+          "type": "IMAGE",
+          "links": [
+            229
+          ]
+        }
+      ],
+      "widgets_values": [
+        "开",
+        "开"
+      ],
+      "widgets_values_named": {
+        "时间分块": "开",
+        "帧流模式": "开"
+      }
+    },
+    {
+      "id": 135,
+      "type": "banzhangVideoCombine",
+      "pos": [
+        8834.089146702536,
+        4045.0351814397764
+      ],
+      "size": [
+        563.9047774768524,
+        460
+      ],
+      "flags": {
+        "disabled": false
+      },
+      "order": 25,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "banzhangVideoCombine",
+        "bz_node_w": 564,
+        "bz_info_fields": 10,
+        "bz_et_cumulative_time": "4分5秒",
+        "bz_video_only": true,
+        "bz_painter_fps": 24,
+        "bz_painter_frames": 141
+      },
+      "inputs": [
+        {
+          "name": "🖼️ 图像",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": 229
+        },
+        {
+          "name": "🎬 视频文件",
+          "shape": 7,
+          "type": "VIDEO",
+          "link": null
+        },
+        {
+          "name": "🎵 音频",
+          "shape": 7,
+          "type": "AUDIO",
+          "link": 270
+        }
+      ],
+      "outputs": [
+        {
+          "name": "🖼️ 图像透传",
+          "type": "IMAGE",
+          "links": [
+            246
+          ]
+        },
+        {
+          "name": "📹 视频对象",
+          "type": "VIDEO",
+          "links": []
+        },
+        {
+          "name": "🎵 音频透传",
+          "type": "AUDIO",
+          "links": []
+        }
+      ],
+      "widgets_values": [
+        24,
+        "MP4 (H264/通用)",
+        "一采",
+        true,
+        "一采.mp3",
+        false,
+        "",
+        ""
+      ],
+      "widgets_values_named": {
+        "⏱️ 帧率": 24,
+        "📼 视频格式": "MP4 (H264/通用)",
+        "🏷️ 文件前缀": "一采",
+        "💾 保存元数据": true,
+        "🔔 提示音文件": "一采.mp3",
+        "🧹 出片后自动净化": false,
+        "📂 自定义保存路径": "",
+        "painter_preview": ""
+      }
+    },
+    {
+      "id": 137,
+      "type": "BanZhang_MoGeChunkedNormal",
+      "pos": [
+        6396.958377600894,
+        4290.357954255517
+      ],
+      "size": [
+        270,
+        126
+      ],
+      "flags": {},
+      "order": 16,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "BanZhang_MoGeChunkedNormal"
+      },
+      "inputs": [
+        {
+          "name": "📐 法线模型",
+          "type": "MOGE_MODEL",
+          "link": 234
+        },
+        {
+          "name": "🖼️ 视频画面",
+          "type": "IMAGE",
+          "link": 253
+        }
+      ],
+      "outputs": [
+        {
+          "name": "📐 法线图",
+          "type": "IMAGE",
+          "links": [
+            264
+          ]
+        }
+      ],
+      "widgets_values": [
+        "均衡(推荐)",
+        "均衡推荐(4帧/批)",
+        "开(推荐·省75%内存)"
+      ],
+      "widgets_values_named": {
+        "🎚️ 精细度": "均衡(推荐)",
+        "⚡ 省内存档位": "均衡推荐(4帧/批)",
+        "💾 省内存帧流": "开(推荐·省75%内存)"
+      }
+    },
+    {
+      "id": 138,
+      "type": "BZ_RippleClip",
+      "pos": [
+        5589.497034655286,
+        4270.357954255517
+      ],
+      "size": [
+        460,
+        1491.5
+      ],
+      "flags": {},
+      "order": 9,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "BZ_RippleClip",
+        "wn_auto_framing": false,
+        "wn_ripple": {
+          "window_start": 0,
+          "duration": 0,
+          "megapixels": 0.5,
+          "crop": "",
+          "allow_upscale": false,
+          "resize_method": "lanczos",
+          "output_width": 0,
+          "output_height": 0
+        }
+      },
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "🎬 视频",
+          "type": "VIDEO",
+          "links": [
+            276
+          ]
+        },
+        {
+          "name": "🖼️ 画面",
+          "type": "IMAGE",
+          "links": [
+            250
+          ]
+        },
+        {
+          "name": "🎵 音频",
+          "type": "AUDIO",
+          "links": [
+            244,
+            245
+          ]
+        },
+        {
+          "name": "🖼️ 首帧",
+          "type": "IMAGE",
+          "links": null
+        },
+        {
+          "name": "🖼️ 尾帧",
+          "type": "IMAGE",
+          "links": null
+        },
+        {
+          "name": "🎞️ 帧率",
+          "type": "FLOAT",
+          "links": null
+        },
+        {
+          "name": "⏱️ 时长",
+          "type": "FLOAT",
+          "links": null
+        },
+        {
+          "name": "🔢 总帧数",
+          "type": "INT",
+          "links": null
+        }
+      ],
+      "widgets_values": [
+        0,
+        0.5,
+        0,
+        "",
+        false,
+        "lanczos",
+        0,
+        0,
+        true,
+        "image",
+        "唱歌运镜哗啦啦.mp4",
+        ""
+      ],
+      "widgets_values_named": {
+        "duration": 0,
+        "megapixels": 0.5,
+        "window_start": 0,
+        "crop": "",
+        "allow_upscale": false,
+        "resize_method": "lanczos",
+        "output_width": 0,
+        "output_height": 0,
+        "uint8_stream": true,
+        "upload": "image",
+        "video": "唱歌运镜哗啦啦.mp4",
+        "ripple_panel": ""
+      }
+    },
+    {
+      "id": 139,
+      "type": "BanZhangRelayVSRLoader",
+      "pos": [
+        4998.860634823231,
+        4863.342279704183
+      ],
+      "size": [
+        513.5592300278095,
+        106
+      ],
+      "flags": {},
+      "order": 10,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "BanZhangRelayVSRLoader"
+      },
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "模型",
+          "type": "RELAYVSR_MODEL",
+          "links": [
+            240
+          ]
+        }
+      ],
+      "widgets_values": [
+        "RelayVSR_X2_W4A8（2倍）",
+        "bf16（推荐）",
+        true
+      ],
+      "widgets_values_named": {
+        "权重包": "RelayVSR_X2_W4A8（2倍）",
+        "精度": "bf16（推荐）",
+        "加速": true
+      }
+    },
+    {
+      "id": 140,
+      "type": "BanZhangRelayVSRStreaming",
+      "pos": [
+        10347.755659646382,
+        4045.0351814397764
+      ],
+      "size": [
+        281.54794458126105,
+        682.8493139669313
+      ],
+      "flags": {},
+      "order": 28,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "BanZhangRelayVSRStreaming"
+      },
+      "inputs": [
+        {
+          "name": "模型",
+          "type": "RELAYVSR_MODEL",
+          "link": 240
+        },
+        {
+          "name": "视频",
+          "shape": 7,
+          "type": "VIDEO",
+          "link": 249
+        },
+        {
+          "name": "图像",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "📹 视频对象",
+          "type": "VIDEO",
+          "links": [
+            277
+          ]
+        },
+        {
+          "name": "📄 文件路径",
+          "type": "STRING",
+          "links": []
+        }
+      ],
+      "widgets_values": [
+        2,
+        24,
+        "不分块（最快，吃显存）",
+        "h264",
+        24
+      ],
+      "widgets_values_named": {
+        "放大倍率": 2,
+        "时间块帧数": 24,
+        "空间分块": "不分块（最快，吃显存）",
+        "编码器": "h264",
+        "帧率": 24
+      }
+    },
+    {
+      "id": 142,
+      "type": "BanZhang_ShotSlicer",
+      "pos": [
+        6092.1039819862135,
+        4290.357954255517
+      ],
+      "size": [
+        276.35217051813834,
+        189
+      ],
+      "flags": {},
+      "order": 14,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "BanZhang_ShotSlicer"
+      },
+      "inputs": [
+        {
+          "name": "🖼️ 视频画面",
+          "type": "IMAGE",
+          "link": 250
+        },
+        {
+          "name": "🎵 完整音频",
+          "shape": 7,
+          "type": "AUDIO",
+          "link": 244
+        }
+      ],
+      "outputs": [
+        {
+          "name": "🖼️ 当前段画面",
+          "type": "IMAGE",
+          "links": [
+            253,
+            255
+          ]
+        },
+        {
+          "name": "🎵 当前段音频",
+          "type": "AUDIO",
+          "links": [
+            265
+          ]
+        },
+        {
+          "name": "📦 分镜清单",
+          "type": "SHOT_MANIFEST",
+          "links": [
+            243,
+            266
+          ]
+        },
+        {
+          "name": "🔢 总段数",
+          "type": "INT",
+          "links": null
+        },
+        {
+          "name": "📋 分镜报告",
+          "type": "STRING",
+          "links": null
+        }
+      ],
+      "widgets_values": [
+        "一镜到底",
+        6,
+        "标准(27)",
+        9,
+        1,
+        24,
+        "auto"
+      ],
+      "widgets_values_named": {
+        "✂️ 拆分模式": "一镜到底",
+        "⏱️ 单段上限(秒)": 6,
+        "🎚️ 切镜灵敏度": "标准(27)",
+        "🎞️ 同镜头重叠帧": 9,
+        "🎯 当前段落": 1,
+        "🎞️ 帧率": 24,
+        "🏷️ 任务批次名": "auto"
+      }
+    },
+    {
+      "id": 143,
+      "type": "BanZhang_ShotMerger",
+      "pos": [
+        9446.177445103413,
+        4045.0351814397764
+      ],
+      "size": [
+        267.1587469044389,
+        131
+      ],
+      "flags": {},
+      "order": 26,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "BanZhang_ShotMerger"
+      },
+      "inputs": [
+        {
+          "name": "🖼️ 当前段成片",
+          "type": "IMAGE",
+          "link": 246
+        },
+        {
+          "name": "📦 分镜清单",
+          "type": "SHOT_MANIFEST",
+          "link": 243
+        },
+        {
+          "name": "🎵 完整音频",
+          "shape": 7,
+          "type": "AUDIO",
+          "link": 245
+        }
+      ],
+      "outputs": [
+        {
+          "name": "🖼️ 合并画面",
+          "type": "IMAGE",
+          "links": [
+            247
+          ]
+        },
+        {
+          "name": "🎵 完整音频",
+          "type": "AUDIO",
+          "links": [
+            248
+          ]
+        },
+        {
+          "name": "📋 合并状态",
+          "type": "STRING",
+          "links": null
+        }
+      ],
+      "widgets_values": [
+        true,
+        true
+      ],
+      "widgets_values_named": {
+        "🧹 合并后清理缓存": true,
+        "🔄 自动连跑全部段": true
+      }
+    },
+    {
+      "id": 144,
+      "type": "banzhangVideoCombine",
+      "pos": [
+        9754.317037788005,
+        4045.0351814397764
+      ],
+      "size": [
+        563.9047774768524,
+        528
+      ],
+      "flags": {
+        "disabled": false
+      },
+      "order": 27,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "banzhangVideoCombine",
+        "bz_node_w": 564,
+        "bz_info_fields": 10,
+        "bz_et_cumulative_time": "2分27秒",
+        "bz_video_only": false,
+        "bz_painter_fps": 24,
+        "bz_painter_frames": 158
+      },
+      "inputs": [
+        {
+          "name": "🖼️ 图像",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": 247
+        },
+        {
+          "name": "🎬 视频文件",
+          "shape": 7,
+          "type": "VIDEO",
+          "link": null
+        },
+        {
+          "name": "🎵 音频",
+          "shape": 7,
+          "type": "AUDIO",
+          "link": 248
+        }
+      ],
+      "outputs": [
+        {
+          "name": "🖼️ 图像透传",
+          "type": "IMAGE",
+          "links": []
+        },
+        {
+          "name": "📹 视频对象",
+          "type": "VIDEO",
+          "links": [
+            249
+          ]
+        },
+        {
+          "name": "🎵 音频透传",
+          "type": "AUDIO",
+          "links": [
+            296
+          ]
+        }
+      ],
+      "widgets_values": [
+        24,
+        "MP4 (H264/通用)",
+        "合并",
+        true,
+        "notify.mp3",
+        true,
+        "",
+        ""
+      ],
+      "widgets_values_named": {
+        "⏱️ 帧率": 24,
+        "📼 视频格式": "MP4 (H264/通用)",
+        "🏷️ 文件前缀": "合并",
+        "💾 保存元数据": true,
+        "🔔 提示音文件": "notify.mp3",
+        "🧹 出片后自动净化": true,
+        "📂 自定义保存路径": "",
+        "painter_preview": ""
+      }
+    },
+    {
+      "id": 145,
+      "type": "BanZhang_H3MultiCharacterSwap",
+      "pos": [
+        7096.641835244551,
+        4024.92894474319
+      ],
+      "size": [
+        490,
+        1105
+      ],
+      "flags": {},
+      "order": 18,
+      "mode": 0,
+      "properties": {
+        "_bzms_w": 490,
+        "Node name for S&R": "BanZhang_H3MultiCharacterSwap",
+        "_bzms_preview": {
+          "panels": [
+            {
+              "frame": 0,
+              "image": {
+                "filename": "kf_000000.jpg",
+                "subfolder": "bz_h3_multiswap/pick_691fb982c606afe1",
+                "type": "temp"
+              },
+              "objects": [
+                {
+                  "id": "p1",
+                  "label": "person",
+                  "area": 0.4439223345588235,
+                  "box": [
+                    0,
+                    0.20520833333333333,
+                    1,
+                    0.7947916666666667
+                  ],
+                  "mask": {
+                    "filename": "kf_000000_p1.png",
+                    "subfolder": "bz_h3_multiswap/pick_691fb982c606afe1",
+                    "type": "temp"
+                  }
+                }
+              ]
+            },
+            {
+              "frame": 9,
+              "image": {
+                "filename": "kf_000009.jpg",
+                "subfolder": "bz_h3_multiswap/pick_691fb982c606afe1",
+                "type": "temp"
+              },
+              "objects": [
+                {
+                  "id": "p1",
+                  "label": "person",
+                  "area": 0.46421377144607845,
+                  "box": [
+                    0,
+                    0.16875,
+                    0.9926470588235294,
+                    0.83125
+                  ],
+                  "mask": {
+                    "filename": "kf_000009_p1.png",
+                    "subfolder": "bz_h3_multiswap/pick_691fb982c606afe1",
+                    "type": "temp"
+                  }
+                },
+                {
+                  "id": "p2",
+                  "label": "person",
+                  "area": 0.005210248161764706,
+                  "box": [
+                    0.21323529411764705,
+                    0.19375,
+                    0.06985294117647059,
+                    0.11354166666666667
+                  ],
+                  "mask": {
+                    "filename": "kf_000009_p2.png",
+                    "subfolder": "bz_h3_multiswap/pick_691fb982c606afe1",
+                    "type": "temp"
+                  }
+                }
+              ]
+            },
+            {
+              "frame": 19,
+              "image": {
+                "filename": "kf_000019.jpg",
+                "subfolder": "bz_h3_multiswap/pick_691fb982c606afe1",
+                "type": "temp"
+              },
+              "objects": [
+                {
+                  "id": "p1",
+                  "label": "person",
+                  "area": 0.4290096507352941,
+                  "box": [
+                    0.051470588235294115,
+                    0,
+                    0.9117647058823529,
+                    1
+                  ],
+                  "mask": {
+                    "filename": "kf_000019_p1.png",
+                    "subfolder": "bz_h3_multiswap/pick_691fb982c606afe1",
+                    "type": "temp"
+                  }
+                },
+                {
+                  "id": "p2",
+                  "label": "person",
+                  "area": 0.0027324601715686273,
+                  "box": [
+                    0.29044117647058826,
+                    0.17395833333333333,
+                    0.03860294117647059,
+                    0.11979166666666667
+                  ],
+                  "mask": {
+                    "filename": "kf_000019_p2.png",
+                    "subfolder": "bz_h3_multiswap/pick_691fb982c606afe1",
+                    "type": "temp"
+                  }
+                },
+                {
+                  "id": "p3",
+                  "label": "person",
+                  "area": 0.008044194240196078,
+                  "box": [
+                    0.2922794117647059,
+                    0.17395833333333333,
+                    0.08639705882352941,
+                    0.14583333333333334
+                  ],
+                  "mask": {
+                    "filename": "kf_000019_p3.png",
+                    "subfolder": "bz_h3_multiswap/pick_691fb982c606afe1",
+                    "type": "temp"
+                  }
+                },
+                {
+                  "id": "p4",
+                  "label": "person",
+                  "area": 0.005710018382352941,
+                  "box": [
+                    0.31066176470588236,
+                    0.17604166666666668,
+                    0.06801470588235294,
+                    0.14375
+                  ],
+                  "mask": {
+                    "filename": "kf_000019_p4.png",
+                    "subfolder": "bz_h3_multiswap/pick_691fb982c606afe1",
+                    "type": "temp"
+                  }
+                },
+                {
+                  "id": "p5",
+                  "label": "person",
+                  "area": 0.004900045955882353,
+                  "box": [
+                    0.40625,
+                    0.19895833333333332,
+                    0.05698529411764706,
+                    0.12604166666666666
+                  ],
+                  "mask": {
+                    "filename": "kf_000019_p5.png",
+                    "subfolder": "bz_h3_multiswap/pick_691fb982c606afe1",
+                    "type": "temp"
+                  }
+                }
+              ]
+            },
+            {
+              "frame": 28,
+              "image": {
+                "filename": "kf_000028.jpg",
+                "subfolder": "bz_h3_multiswap/pick_691fb982c606afe1",
+                "type": "temp"
+              },
+              "objects": [
+                {
+                  "id": "p1",
+                  "label": "person",
+                  "area": 0.41034773284313725,
+                  "box": [
+                    0.1213235294117647,
+                    0,
+                    0.7941176470588235,
+                    1
+                  ],
+                  "mask": {
+                    "filename": "kf_000028_p1.png",
+                    "subfolder": "bz_h3_multiswap/pick_691fb982c606afe1",
+                    "type": "temp"
+                  }
+                },
+                {
+                  "id": "p2",
+                  "label": "person",
+                  "area": 0.013256357230392157,
+                  "box": [
+                    0.17279411764705882,
+                    0.18229166666666666,
+                    0.12867647058823528,
+                    0.20416666666666666
+                  ],
+                  "mask": {
+                    "filename": "kf_000028_p2.png",
+                    "subfolder": "bz_h3_multiswap/pick_691fb982c606afe1",
+                    "type": "temp"
+                  }
+                },
+                {
+                  "id": "p3",
+                  "label": "person",
+                  "area": 0.0038430606617647057,
+                  "box": [
+                    0.9338235294117647,
+                    0.175,
+                    0.0661764705882353,
+                    0.09166666666666666
+                  ],
+                  "mask": {
+                    "filename": "kf_000028_p3.png",
+                    "subfolder": "bz_h3_multiswap/pick_691fb982c606afe1",
+                    "type": "temp"
+                  }
+                }
+              ]
+            },
+            {
+              "frame": 37,
+              "image": {
+                "filename": "kf_000037.jpg",
+                "subfolder": "bz_h3_multiswap/pick_691fb982c606afe1",
+                "type": "temp"
+              },
+              "objects": [
+                {
+                  "id": "p1",
+                  "label": "person",
+                  "area": 0.39439721200980393,
+                  "box": [
+                    0.24632352941176472,
+                    0.15729166666666666,
+                    0.7132352941176471,
+                    0.8427083333333333
+                  ],
+                  "mask": {
+                    "filename": "kf_000037_p1.png",
+                    "subfolder": "bz_h3_multiswap/pick_691fb982c606afe1",
+                    "type": "temp"
+                  }
+                },
+                {
+                  "id": "p2",
+                  "label": "person",
+                  "area": 0.007946537990196078,
+                  "box": [
+                    0.8639705882352942,
+                    0.20104166666666667,
+                    0.06066176470588235,
+                    0.18125
+                  ],
+                  "mask": {
+                    "filename": "kf_000037_p2.png",
+                    "subfolder": "bz_h3_multiswap/pick_691fb982c606afe1",
+                    "type": "temp"
+                  }
+                },
+                {
+                  "id": "p3",
+                  "label": "person",
+                  "area": 0.014596737132352941,
+                  "box": [
+                    0.8639705882352942,
+                    0.20208333333333334,
+                    0.11580882352941177,
+                    0.18020833333333333
+                  ],
+                  "mask": {
+                    "filename": "kf_000037_p3.png",
+                    "subfolder": "bz_h3_multiswap/pick_691fb982c606afe1",
+                    "type": "temp"
+                  }
+                },
+                {
+                  "id": "p4",
+                  "label": "person",
+                  "area": 0.005066636029411765,
+                  "box": [
+                    0.9283088235294118,
+                    0.21875,
+                    0.05330882352941176,
+                    0.14479166666666668
+                  ],
+                  "mask": {
+                    "filename": "kf_000037_p4.png",
+                    "subfolder": "bz_h3_multiswap/pick_691fb982c606afe1",
+                    "type": "temp"
+                  }
+                }
+              ]
+            },
+            {
+              "frame": 47,
+              "image": {
+                "filename": "kf_000047.jpg",
+                "subfolder": "bz_h3_multiswap/pick_691fb982c606afe1",
+                "type": "temp"
+              },
+              "objects": [
+                {
+                  "id": "p1",
+                  "label": "person",
+                  "area": 0.0035596660539215686,
+                  "box": [
+                    0.001838235294117647,
+                    0.196875,
+                    0.0625,
+                    0.140625
+                  ],
+                  "mask": {
+                    "filename": "kf_000047_p1.png",
+                    "subfolder": "bz_h3_multiswap/pick_691fb982c606afe1",
+                    "type": "temp"
+                  }
+                },
+                {
+                  "id": "p2",
+                  "label": "person",
+                  "area": 0.008507582720588235,
+                  "box": [
+                    0.05514705882352941,
+                    0.22083333333333333,
+                    0.08823529411764706,
+                    0.15
+                  ],
+                  "mask": {
+                    "filename": "kf_000047_p2.png",
+                    "subfolder": "bz_h3_multiswap/pick_691fb982c606afe1",
+                    "type": "temp"
+                  }
+                },
+                {
+                  "id": "p3",
+                  "label": "person",
+                  "area": 0.2990349264705882,
+                  "box": [
+                    0.08088235294117647,
+                    0.22083333333333333,
+                    0.6838235294117647,
+                    0.7791666666666667
+                  ],
+                  "mask": {
+                    "filename": "kf_000047_p3.png",
+                    "subfolder": "bz_h3_multiswap/pick_691fb982c606afe1",
+                    "type": "temp"
+                  }
+                },
+                {
+                  "id": "p4",
+                  "label": "person",
+                  "area": 0.009438189338235294,
+                  "box": [
+                    0.32169117647058826,
+                    0.21979166666666666,
+                    0.08455882352941177,
+                    0.159375
+                  ],
+                  "mask": {
+                    "filename": "kf_000047_p4.png",
+                    "subfolder": "bz_h3_multiswap/pick_691fb982c606afe1",
+                    "type": "temp"
+                  }
+                },
+                {
+                  "id": "p5",
+                  "label": "person",
+                  "area": 0.00214077818627451,
+                  "box": [
+                    0.4411764705882353,
+                    0.19375,
+                    0.05698529411764706,
+                    0.06041666666666667
+                  ],
+                  "mask": {
+                    "filename": "kf_000047_p5.png",
+                    "subfolder": "bz_h3_multiswap/pick_691fb982c606afe1",
+                    "type": "temp"
+                  }
+                },
+                {
+                  "id": "p6",
+                  "label": "person",
+                  "area": 0.012827435661764705,
+                  "box": [
+                    0.8308823529411765,
+                    0.20729166666666668,
+                    0.11213235294117647,
+                    0.19479166666666667
+                  ],
+                  "mask": {
+                    "filename": "kf_000047_p6.png",
+                    "subfolder": "bz_h3_multiswap/pick_691fb982c606afe1",
+                    "type": "temp"
+                  }
+                },
+                {
+                  "id": "p7",
+                  "label": "person",
+                  "area": 0.008639705882352942,
+                  "box": [
+                    0.9338235294117647,
+                    0.196875,
+                    0.0661764705882353,
+                    0.19375
+                  ],
+                  "mask": {
+                    "filename": "kf_000047_p7.png",
+                    "subfolder": "bz_h3_multiswap/pick_691fb982c606afe1",
+                    "type": "temp"
+                  }
+                }
+              ]
+            },
+            {
+              "frame": 56,
+              "image": {
+                "filename": "kf_000056.jpg",
+                "subfolder": "bz_h3_multiswap/pick_691fb982c606afe1",
+                "type": "temp"
+              },
+              "objects": [
+                {
+                  "id": "p1",
+                  "label": "person",
+                  "area": 0.010828354779411764,
+                  "box": [
+                    0,
+                    0.19583333333333333,
+                    0.13602941176470587,
+                    0.23854166666666668
+                  ],
+                  "mask": {
+                    "filename": "kf_000056_p1.png",
+                    "subfolder": "bz_h3_multiswap/pick_691fb982c606afe1",
+                    "type": "temp"
+                  }
+                },
+                {
+                  "id": "p2",
+                  "label": "person",
+                  "area": 0.006642539828431372,
+                  "box": [
+                    0,
+                    0.19583333333333333,
+                    0.058823529411764705,
+                    0.19791666666666666
+                  ],
+                  "mask": {
+                    "filename": "kf_000056_p2.png",
+                    "subfolder": "bz_h3_multiswap/pick_691fb982c606afe1",
+                    "type": "temp"
+                  }
+                },
+                {
+                  "id": "p3",
+                  "label": "person",
+                  "area": 0.00852673100490196,
+                  "box": [
+                    0.02022058823529412,
+                    0.22604166666666667,
+                    0.11764705882352941,
+                    0.134375
+                  ],
+                  "mask": {
+                    "filename": "kf_000056_p3.png",
+                    "subfolder": "bz_h3_multiswap/pick_691fb982c606afe1",
+                    "type": "temp"
+                  }
+                },
+                {
+                  "id": "p4",
+                  "label": "person",
+                  "area": 0.32007697610294117,
+                  "box": [
+                    0.1636029411764706,
+                    0.18645833333333334,
+                    0.6470588235294118,
+                    0.8135416666666667
+                  ],
+                  "mask": {
+                    "filename": "kf_000056_p4.png",
+                    "subfolder": "bz_h3_multiswap/pick_691fb982c606afe1",
+                    "type": "temp"
+                  }
+                },
+                {
+                  "id": "p5",
+                  "label": "person",
+                  "area": 0.006952742034313725,
+                  "box": [
+                    0.7702205882352942,
+                    0.23020833333333332,
+                    0.09191176470588236,
+                    0.14166666666666666
+                  ],
+                  "mask": {
+                    "filename": "kf_000056_p5.png",
+                    "subfolder": "bz_h3_multiswap/pick_691fb982c606afe1",
+                    "type": "temp"
+                  }
+                }
+              ]
+            },
+            {
+              "frame": 65,
+              "image": {
+                "filename": "kf_000065.jpg",
+                "subfolder": "bz_h3_multiswap/pick_691fb982c606afe1",
+                "type": "temp"
+              },
+              "objects": [
+                {
+                  "id": "p1",
+                  "label": "person",
+                  "area": 0.3865559895833333,
+                  "box": [
+                    0,
+                    0.228125,
+                    0.9852941176470589,
+                    0.771875
+                  ],
+                  "mask": {
+                    "filename": "kf_000065_p1.png",
+                    "subfolder": "bz_h3_multiswap/pick_691fb982c606afe1",
+                    "type": "temp"
+                  }
+                },
+                {
+                  "id": "p2",
+                  "label": "person",
+                  "area": 0.004553462009803922,
+                  "box": [
+                    0,
+                    0.24166666666666667,
+                    0.034926470588235295,
+                    0.15104166666666666
+                  ],
+                  "mask": {
+                    "filename": "kf_000065_p2.png",
+                    "subfolder": "bz_h3_multiswap/pick_691fb982c606afe1",
+                    "type": "temp"
+                  }
+                },
+                {
+                  "id": "p3",
+                  "label": "person",
+                  "area": 0.007251455269607843,
+                  "box": [
+                    0.20404411764705882,
+                    0.24375,
+                    0.09558823529411764,
+                    0.12916666666666668
+                  ],
+                  "mask": {
+                    "filename": "kf_000065_p3.png",
+                    "subfolder": "bz_h3_multiswap/pick_691fb982c606afe1",
+                    "type": "temp"
+                  }
+                }
+              ]
+            },
+            {
+              "frame": 75,
+              "image": {
+                "filename": "kf_000075.jpg",
+                "subfolder": "bz_h3_multiswap/pick_691fb982c606afe1",
+                "type": "temp"
+              },
+              "objects": [
+                {
+                  "id": "p1",
+                  "label": "person",
+                  "area": 0.4377872242647059,
+                  "box": [
+                    0.0900735294117647,
+                    0.22916666666666666,
+                    0.9099264705882353,
+                    0.7708333333333334
+                  ],
+                  "mask": {
+                    "filename": "kf_000075_p1.png",
+                    "subfolder": "bz_h3_multiswap/pick_691fb982c606afe1",
+                    "type": "temp"
+                  }
+                }
+              ]
+            },
+            {
+              "frame": 84,
+              "image": {
+                "filename": "kf_000084.jpg",
+                "subfolder": "bz_h3_multiswap/pick_691fb982c606afe1",
+                "type": "temp"
+              },
+              "objects": [
+                {
+                  "id": "p1",
+                  "label": "person",
+                  "area": 0.4161726409313726,
+                  "box": [
+                    0.17279411764705882,
+                    0.23229166666666667,
+                    0.7408088235294118,
+                    0.7677083333333333
+                  ],
+                  "mask": {
+                    "filename": "kf_000084_p1.png",
+                    "subfolder": "bz_h3_multiswap/pick_691fb982c606afe1",
+                    "type": "temp"
+                  }
+                }
+              ]
+            },
+            {
+              "frame": 93,
+              "image": {
+                "filename": "kf_000093.jpg",
+                "subfolder": "bz_h3_multiswap/pick_691fb982c606afe1",
+                "type": "temp"
+              },
+              "objects": [
+                {
+                  "id": "p1",
+                  "label": "person",
+                  "area": 0.37911113664215684,
+                  "box": [
+                    0.24632352941176472,
+                    0.24583333333333332,
+                    0.7536764705882353,
+                    0.7541666666666667
+                  ],
+                  "mask": {
+                    "filename": "kf_000093_p1.png",
+                    "subfolder": "bz_h3_multiswap/pick_691fb982c606afe1",
+                    "type": "temp"
+                  }
+                }
+              ]
+            },
+            {
+              "frame": 103,
+              "image": {
+                "filename": "kf_000103.jpg",
+                "subfolder": "bz_h3_multiswap/pick_691fb982c606afe1",
+                "type": "temp"
+              },
+              "objects": [
+                {
+                  "id": "p1",
+                  "label": "person",
+                  "area": 0.30579235600490196,
+                  "box": [
+                    0,
+                    0.14479166666666668,
+                    0.9466911764705882,
+                    0.8552083333333333
+                  ],
+                  "mask": {
+                    "filename": "kf_000103_p1.png",
+                    "subfolder": "bz_h3_multiswap/pick_691fb982c606afe1",
+                    "type": "temp"
+                  }
+                }
+              ]
+            },
+            {
+              "frame": 112,
+              "image": {
+                "filename": "kf_000112.jpg",
+                "subfolder": "bz_h3_multiswap/pick_691fb982c606afe1",
+                "type": "temp"
+              },
+              "objects": [
+                {
+                  "id": "p1",
+                  "label": "person",
+                  "area": 0.5556219362745098,
+                  "box": [
+                    0,
+                    0.14270833333333333,
+                    1,
+                    0.8572916666666667
+                  ],
+                  "mask": {
+                    "filename": "kf_000112_p1.png",
+                    "subfolder": "bz_h3_multiswap/pick_691fb982c606afe1",
+                    "type": "temp"
+                  }
+                },
+                {
+                  "id": "p2",
+                  "label": "person",
+                  "area": 0.004427083333333333,
+                  "box": [
+                    0.6286764705882353,
+                    0.21354166666666666,
+                    0.0974264705882353,
+                    0.13541666666666666
+                  ],
+                  "mask": {
+                    "filename": "kf_000112_p2.png",
+                    "subfolder": "bz_h3_multiswap/pick_691fb982c606afe1",
+                    "type": "temp"
+                  }
+                }
+              ]
+            },
+            {
+              "frame": 121,
+              "image": {
+                "filename": "kf_000121.jpg",
+                "subfolder": "bz_h3_multiswap/pick_691fb982c606afe1",
+                "type": "temp"
+              },
+              "objects": [
+                {
+                  "id": "p1",
+                  "label": "person",
+                  "area": 0.025876991421568626,
+                  "box": [
+                    0,
+                    0.3385416666666667,
+                    0.22426470588235295,
+                    0.18020833333333333
+                  ],
+                  "mask": {
+                    "filename": "kf_000121_p1.png",
+                    "subfolder": "bz_h3_multiswap/pick_691fb982c606afe1",
+                    "type": "temp"
+                  }
+                },
+                {
+                  "id": "p2",
+                  "label": "person",
+                  "area": 0.5031824448529412,
+                  "box": [
+                    0.029411764705882353,
+                    0.21979166666666666,
+                    0.9705882352941176,
+                    0.7802083333333333
+                  ],
+                  "mask": {
+                    "filename": "kf_000121_p2.png",
+                    "subfolder": "bz_h3_multiswap/pick_691fb982c606afe1",
+                    "type": "temp"
+                  }
+                },
+                {
+                  "id": "p3",
+                  "label": "person",
+                  "area": 0.011121323529411765,
+                  "box": [
+                    0.1801470588235294,
+                    0.22291666666666668,
+                    0.1323529411764706,
+                    0.15729166666666666
+                  ],
+                  "mask": {
+                    "filename": "kf_000121_p3.png",
+                    "subfolder": "bz_h3_multiswap/pick_691fb982c606afe1",
+                    "type": "temp"
+                  }
+                }
+              ]
+            },
+            {
+              "frame": 131,
+              "image": {
+                "filename": "kf_000131.jpg",
+                "subfolder": "bz_h3_multiswap/pick_691fb982c606afe1",
+                "type": "temp"
+              },
+              "objects": [
+                {
+                  "id": "p1",
+                  "label": "person",
+                  "area": 0.5676930147058824,
+                  "box": [
+                    0.03308823529411765,
+                    0.18958333333333333,
+                    0.9669117647058824,
+                    0.8104166666666667
+                  ],
+                  "mask": {
+                    "filename": "kf_000131_p1.png",
+                    "subfolder": "bz_h3_multiswap/pick_691fb982c606afe1",
+                    "type": "temp"
+                  }
+                }
+              ]
+            },
+            {
+              "frame": 140,
+              "image": {
+                "filename": "kf_000140.jpg",
+                "subfolder": "bz_h3_multiswap/pick_691fb982c606afe1",
+                "type": "temp"
+              },
+              "objects": [
+                {
+                  "id": "p1",
+                  "label": "person",
+                  "area": 0.45467601102941174,
+                  "box": [
+                    0,
+                    0.21666666666666667,
+                    0.9117647058823529,
+                    0.7833333333333333
+                  ],
+                  "mask": {
+                    "filename": "kf_000140_p1.png",
+                    "subfolder": "bz_h3_multiswap/pick_691fb982c606afe1",
+                    "type": "temp"
+                  }
+                }
+              ]
+            }
+          ],
+          "indices": [
+            0,
+            9,
+            19,
+            28,
+            37,
+            47,
+            56,
+            65,
+            75,
+            84,
+            93,
+            103,
+            112,
+            121,
+            131,
+            140
+          ],
+          "count": 141,
+          "timeline": [],
+          "lost": [],
+          "cuts": [],
+          "subject_thumbs": {
+            "p1": "data:image/jpeg;base64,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",
+            "p2": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCj/wAARCABtACYDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD5uHXpUox3pZE2kUwmuWx0F2JogoyuTSTqjRkqMMKqIcVbgO4EUWC5RZSDRV57cGilYRPd2M0Y+ZCPrWYwwxHcV6Jq98q2bJLafeHGa4G5UmZmC4B7UoSuUyEdaswNg1XUc1NEea0RDLyKXHy80VoaOyKp3DqKKluzA9L8TW9u2lu3lqeM8ivINUZPNIUAfSvTvEOpbrAxLyTkGvKb85uXz61yYZvqazIM1NbqXkAHeq556VZsiRICOortRgzr9J08PF83GBRTtPu2SAc4OKKzlG7Iuela/wCE4Y0aSKcYYk4rxHxbZ/YtTkTPGTXumuLcpASWbAryHxNC1zdSGQfNnjNZwaNru2px4bHerdgwaVfyqT7E2SCorS0mwLSghc4NdArHoXhjQLa8tt03BwDRVvRY5o7cbV7UVm6kSeQ6DxPqSiFuRjFeX3cgur1hgAZroPEe4B1Mh6muZ0+JmmOMsc9q4aL6nVKJZl0+NQDjqPSregWqG92kcVauIz5QAUk4pNHBS9zg8VtKqZqNz0nT4IVhUKAOOaKz7W7RAQ0c31Aorz5TdzZU1Y5/xPMGcp9n2sTTvDFpJ94WyOD68VhX+qzajPiRgpz1Fdh4ctJxaAi6RT9a2XuobJNYWQQnNjEmB1rH0u2eW5+VVBJqfxVJcwxgG6Vh6A5rK8Nu0l0TJcFAO4qU20JneW9hd7eAtFPgS3K/NqL/AIGiuOT1N1seQ20Ya5GXA5rsbOzxbgmcAY7NXDqdvzDrVyK9l243HH1r0pxOdFjWAFlx5hbB/vVe0G0BOSwwfesV2Mr5atixyiDbScdBHXQ2UTL8z/kaK5wXkwOAxAorhdNtm6Z//9k=",
+            "p3": "data:image/jpeg;base64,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",
+            "p4": "data:image/jpeg;base64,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",
+            "p5": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCj/wAARCAB4AB8DASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDwM3U2fvEfjU8GpSoRlyT7muh8ceFJdEc4YMnrXG2MRubgRA4J71wKKsdl3c6m01jOA3NdJp+rKB8ozxWLY+FZpYkZGJrSt/Dd5auTn5cdzWE7XNFFs9D+K+mJeWZcMcrnKgV8/wCnMLbWWRuCjYr2nxXqck0Ry+B9a8gu7Fpbx5U6ls1pCd1Zmdj03Qr0NbKA2cVq3d0vljnNcJpMkltEOe1T3WquMAtispxvsdVOWmoarLJKpBY4rPt4AeW7VoXUZ281VU7elXTMmrDtwWM+1Yl7PlznoK0rqQKhGetc3fTc4FapA2d9q7RMSIR9MVmeWQuSafMwWXJqK6n/AHRNY03YqRl38h+bJrnpyck1sXb7gfeseYYyPeuiOqM5M7zVE8udl7g1Qm/1RBrQ1Rf9KbJzzVK7GEIFcdJ6GkzMa28xSR1rFuUw5HvXU2y/K2e4rmrwBZW+tdcZGT8z0LWYR9pYjis6VQ6kd66DW4P3rMPxrE2Yrhoy0NpblZUAUjOK5fVYyszN2JrqLhtmawtRCyJnjg11U3dmckez6xZwmAsPvDvXJvAmScV0usahCiNEvLH3rmLiYAYBrhpfCay3M++tgY2YYGK5e9IXORXXu4mUoD1rk9fCwPtzk11U3qZtHW3ty5dmIOaomZ5eFFFFc9PYuW4bJUG6uU1mRpZWZ+uaKK3pv3iWf//Z",
+            "p6": "data:image/jpeg;base64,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",
+            "p7": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCj/wAARCACMABsDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD1e/8AFiXkLxNK7RHghUA/Wuevdd8kN5NiJBjgu55/IVmeDbzfp2y4I3IcBiOSKva1c3DRqLSTA/ugYrlnl/NKzOulWUVdHnHir7bqepNJKfITA2ohOBWL/Zk//Pw/5mtzxPNdfal4IOOaxPNuvVq76eFjCKjYxnUcne567oujTrBGqR4yM1cvNLuoVLbTwK9es7a2ht40iSIKB1wOaoeINU03TLCZ7gxMduAoAJJrX2t3axzWsfNniKF2usMMEVkfZ2rc8QXsc967oQQST6Vl+evqPzrfmC7PSz4lmS1CmYntnNc7qWtPdzFC52n1Nc9f3jJFgkgfWshdQIcsGyfelFRtcTi73OqlkjwMxqfwpnmRf88k/KuTn1tw3YCov7bb1FPlY+ZBqd35hO0nArFknJJGaR7mUJsJ/OqjsTyTTiktBNt6k5bPXmk3D0ot4mkUmpvs59TWpmdZaeGIdQhDmQqxqjc+CrqKQmOaIxA/xNg11/h8YtE+lWrkM5PpXlSxU4z5UekqMXG5w8ekvAu0qpPtTvsD/wBwVuX80SOASAaqfaYf71dKrzaMHSiZ0PjdreNUWwjOB1D4qG88a3M64SBIx7HmuQ6d6QmtPq0L3MfbytY2H1uaQ5ZFJ+tM/tiT/nmv51k5ozWygkZ87Ez8tJmlZWSRkYYZTgikJqyR21j0Un6UbJP+ebV0Wi2zSWYJTPPXFX/sP+x+lK4F/wCIPhCOxWbUbMkDOZE9fcV56BuxivofxdCk+mSI/TYeK+fQoFwV7BiKbA7vw0o/s1PlrWwP7tQ+Goh/ZyYFa3le1SM3fFCSvZPtPQV4Eci/kU9nI/WvYvF17N9kkCkKCO1eUTRr5pbHzFuTRcpJWPQ/Db405QO1au81wFtqVza8QuACMdKn/t6//wCei/8AfNFxcp//2Q=="
+          },
+          "state": {
+            "source_key": "8a4390e8d0f38219751adedcb4bd9fad7197c7209569bbb0074c46856c5c7f76",
+            "frames": {
+              "0": {
+                "1": {
+                  "selected": [
+                    "p1"
+                  ],
+                  "added": [],
+                  "next": 1
+                }
+              }
+            },
+            "approval": "64e2a1bde05c3ace598c371c5962f42dc6c1619d1fedd8b1d55819ba699ae899",
+            "uploads": {},
+            "audio_drive": false,
+            "detect_prompt": "person",
+            "custom_prompt": "",
+            "height_scales": {}
+          },
+          "stage": "构建替换条件",
+          "mode": "法线引导",
+          "source_sequence": {
+            "subfolder": "bz_h3_multiswap/7be9c3b1e249f1a58385669266010e8f7c87492da36c83e70c68b3164a94e7b2",
+            "type": "temp",
+            "count": 141
+          },
+          "guide_sequence": {
+            "subfolder": "bz_h3_multiswap/4add41d296ac15f57a690effc993978f49ab62d4c3fcf236626a3f3fbc72900b",
+            "type": "temp",
+            "count": 141
+          }
+        }
+      },
+      "inputs": [
+        {
+          "label": "原始视频帧",
+          "name": "source_frames",
+          "type": "IMAGE",
+          "link": 255
+        },
+        {
+          "label": "操作阶段",
+          "name": "stage",
+          "type": "COMBO",
+          "widget": {
+            "name": "stage"
+          },
+          "link": null
+        },
+        {
+          "label": "引导方式",
+          "name": "guide_mode",
+          "type": "COMBO",
+          "widget": {
+            "name": "guide_mode"
+          },
+          "link": null
+        },
+        {
+          "label": "帧率",
+          "name": "fps",
+          "type": "FLOAT",
+          "widget": {
+            "name": "fps"
+          },
+          "link": null
+        },
+        {
+          "label": "检测阈值",
+          "name": "threshold",
+          "type": "FLOAT",
+          "widget": {
+            "name": "threshold"
+          },
+          "link": null
+        },
+        {
+          "label": "关键帧数量",
+          "name": "strip_frames",
+          "type": "INT",
+          "widget": {
+            "name": "strip_frames"
+          },
+          "link": null
+        },
+        {
+          "label": "法线坐标约定",
+          "name": "normal_convention",
+          "type": "COMBO",
+          "widget": {
+            "name": "normal_convention"
+          },
+          "link": null
+        },
+        {
+          "label": "人物绑定数据",
+          "name": "selection",
+          "type": "STRING",
+          "widget": {
+            "name": "selection"
+          },
+          "link": null
+        },
+        {
+          "label": "SAM3 模型",
+          "name": "sam3_model",
+          "shape": 7,
+          "type": "MODEL",
+          "link": 256
+        },
+        {
+          "label": "SAM3 CLIP",
+          "name": "sam3_clip",
+          "shape": 7,
+          "type": "CLIP",
+          "link": 257
+        },
+        {
+          "label": "H3 CLIP",
+          "name": "h3_clip",
+          "shape": 7,
+          "type": "CLIP",
+          "link": 258
+        },
+        {
+          "label": "视频 VAE",
+          "name": "video_vae",
+          "shape": 7,
+          "type": "VAE",
+          "link": 259
+        },
+        {
+          "label": "音频 VAE",
+          "name": "audio_vae",
+          "shape": 7,
+          "type": "VAE",
+          "link": 260
+        },
+        {
+          "label": "参考图1 · 红",
+          "name": "picture_1",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": 293
+        },
+        {
+          "label": "参考图2 · 蓝",
+          "name": "picture_2",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": 294
+        },
+        {
+          "label": "参考图3 · 绿",
+          "name": "picture_3",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": 295
+        },
+        {
+          "label": "法线图",
+          "name": "normals",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": 264
+        },
+        {
+          "label": "骨骼关键点",
+          "name": "pose_keypoint",
+          "shape": 7,
+          "type": "POSE_KEYPOINT",
+          "link": null
+        },
+        {
+          "label": "原始音频",
+          "name": "source_audio",
+          "shape": 7,
+          "type": "AUDIO",
+          "link": 265
+        },
+        {
+          "label": "分镜清单",
+          "name": "shot_manifest",
+          "shape": 7,
+          "type": "SHOT_MANIFEST",
+          "link": 266
+        },
+        {
+          "label": "骨骼来源",
+          "name": "pose_backend",
+          "shape": 7,
+          "type": "COMBO",
+          "widget": {
+            "name": "pose_backend"
+          },
+          "link": null
+        },
+        {
+          "label": "参考图精度",
+          "name": "ref_image_size",
+          "shape": 7,
+          "type": "COMBO",
+          "widget": {
+            "name": "ref_image_size"
+          },
+          "link": null
+        },
+        {
+          "label": "编码加速",
+          "name": "ref_encode_mode",
+          "shape": 7,
+          "type": "COMBO",
+          "widget": {
+            "name": "ref_encode_mode"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "正面条件",
+          "type": "CONDITIONING",
+          "links": [
+            267,
+            268
+          ]
+        },
+        {
+          "name": "初始潜空间",
+          "type": "LATENT",
+          "links": [
+            269
+          ]
+        },
+        {
+          "name": "引导视频",
+          "type": "IMAGE",
+          "links": null
+        },
+        {
+          "name": "人物遮罩",
+          "type": "MASK",
+          "links": null
+        },
+        {
+          "name": "最终提示词",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "对齐原帧",
+          "type": "IMAGE",
+          "links": null
+        },
+        {
+          "name": "原始音频",
+          "type": "AUDIO",
+          "links": [
+            270
+          ]
+        },
+        {
+          "name": "帧率",
+          "type": "FLOAT",
+          "links": null
+        },
+        {
+          "name": "追踪报告",
+          "type": "STRING",
+          "links": null
+        }
+      ],
+      "widgets_values": [
+        "识别人物",
+        "法线引导",
+        24,
+        0.4,
+        16,
+        "normal_directx",
+        "{\"source_key\":\"8a4390e8d0f38219751adedcb4bd9fad7197c7209569bbb0074c46856c5c7f76\",\"frames\":{\"0\":{\"1\":{\"selected\":[\"p1\"],\"added\":[],\"next\":1}}},\"approval\":\"\",\"uploads\":{},\"audio_drive\":false,\"detect_prompt\":\"person\",\"custom_prompt\":\"\",\"height_scales\":{}}",
+        "自动",
+        "跟随画面(快)",
+        "TAEH3引导加速"
+      ],
+      "widgets_values_named": {
+        "stage": "识别人物",
+        "guide_mode": "法线引导",
+        "fps": 24,
+        "threshold": 0.4,
+        "strip_frames": 16,
+        "normal_convention": "normal_directx",
+        "selection": "{\"source_key\":\"8a4390e8d0f38219751adedcb4bd9fad7197c7209569bbb0074c46856c5c7f76\",\"frames\":{\"0\":{\"1\":{\"selected\":[\"p1\"],\"added\":[],\"next\":1}}},\"approval\":\"\",\"uploads\":{},\"audio_drive\":false,\"detect_prompt\":\"person\",\"custom_prompt\":\"\",\"height_scales\":{}}",
+        "pose_backend": "自动",
+        "ref_image_size": "跟随画面(快)",
+        "ref_encode_mode": "TAEH3引导加速"
+      }
+    },
+    {
+      "id": 147,
+      "type": "Banzhang_ImageCompare",
+      "pos": [
+        10671.625028515518,
+        4045.0351814397764
+      ],
+      "size": [
+        330,
+        313
+      ],
+      "flags": {},
+      "order": 29,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "Banzhang_ImageCompare",
+        "bz_cmp_w": 330,
+        "bz_cmp_data": {
+          "video": "preview.mp4",
+          "subfolder": "bz_compare/tmpjidmgefx",
+          "type": "temp",
+          "width": 1920,
+          "height": 1088,
+          "preview_width": 720,
+          "preview_height": 408,
+          "frames": 158,
+          "fps": 24
+        },
+        "bz_cmp_frame": 25,
+        "bz_cmp_pos": 0.41824671291347926
+      },
+      "inputs": [
+        {
+          "name": "🖼️ 图像A",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": null
+        },
+        {
+          "name": "🖼️ 图像B",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": null
+        },
+        {
+          "label": "🎬 视频 A",
+          "name": "video_a",
+          "shape": 7,
+          "type": "VIDEO",
+          "link": 277
+        },
+        {
+          "label": "🎬 视频 B",
+          "name": "video_b",
+          "shape": 7,
+          "type": "VIDEO",
+          "link": 276
+        }
+      ],
+      "outputs": [
+        {
+          "name": "🖼️ 对比结果",
+          "type": "IMAGE",
+          "links": []
+        },
+        {
+          "label": "🎬 对比视频",
+          "name": "comparison_video",
+          "type": "VIDEO",
+          "links": [
+            278
+          ]
+        }
+      ],
+      "widgets_values": [
+        "左右拼接",
+        {
+          "data": {
+            "video": "preview.mp4",
+            "subfolder": "bz_compare/tmpjidmgefx",
+            "type": "temp",
+            "width": 1920,
+            "height": 1088,
+            "preview_width": 720,
+            "preview_height": 408,
+            "frames": 158,
+            "fps": 24
+          },
+          "frame": 25,
+          "pos": 0.41824671291347926
+        }
+      ],
+      "widgets_values_named": {
+        "🔀 对比模式": "左右拼接",
+        "bz_compare_panel": {
+          "data": {
+            "video": "preview.mp4",
+            "subfolder": "bz_compare/tmpjidmgefx",
+            "type": "temp",
+            "width": 1920,
+            "height": 1088,
+            "preview_width": 720,
+            "preview_height": 408,
+            "frames": 158,
+            "fps": 24
+          },
+          "frame": 25,
+          "pos": 0.41824671291347926
+        }
+      }
+    },
+    {
+      "id": 150,
+      "type": "banzhangVideoCombine",
+      "pos": [
+        11064.75517373273,
+        4045.0351814397764
+      ],
+      "size": [
+        525.5517742585262,
+        437
+      ],
+      "flags": {
+        "disabled": false
+      },
+      "order": 30,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "banzhangVideoCombine",
+        "bz_node_w": 526,
+        "bz_info_fields": 9,
+        "bz_et_cumulative_time": "3分2秒",
+        "bz_video_only": true,
+        "bz_painter_fps": 24,
+        "bz_painter_frames": 158
+      },
+      "inputs": [
+        {
+          "name": "🖼️ 图像",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": null
+        },
+        {
+          "name": "🎬 视频文件",
+          "shape": 7,
+          "type": "VIDEO",
+          "link": 278
+        },
+        {
+          "name": "🎵 音频",
+          "shape": 7,
+          "type": "AUDIO",
+          "link": 296
+        }
+      ],
+      "outputs": [
+        {
+          "name": "🖼️ 图像透传",
+          "type": "IMAGE",
+          "links": []
+        },
+        {
+          "name": "📹 视频对象",
+          "type": "VIDEO",
+          "links": []
+        },
+        {
+          "name": "🎵 音频透传",
+          "type": "AUDIO",
+          "links": []
+        }
+      ],
+      "widgets_values": [
+        24,
+        "MP4 (H264/通用)",
+        "三采",
+        true,
+        "三采.mp3",
+        true,
+        "",
+        ""
+      ],
+      "widgets_values_named": {
+        "⏱️ 帧率": 24,
+        "📼 视频格式": "MP4 (H264/通用)",
+        "🏷️ 文件前缀": "三采",
+        "💾 保存元数据": true,
+        "🔔 提示音文件": "三采.mp3",
+        "🧹 出片后自动净化": true,
+        "📂 自定义保存路径": "",
+        "painter_preview": ""
+      }
+    },
+    {
+      "id": 151,
+      "type": "BanZhang_H3MemoryOptimizer",
+      "pos": [
+        5839.497034655286,
+        4024.9289447431897
+      ],
+      "size": [
+        210,
+        226
+      ],
+      "flags": {},
+      "order": 15,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "BanZhang_H3MemoryOptimizer"
+      },
+      "inputs": [
+        {
+          "name": "模型",
+          "type": "MODEL",
+          "link": 280
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            282
+          ]
+        }
+      ],
+      "widgets_values": [
+        "② 轻度（省一点，画面完全不变）",
+        1,
+        4096,
+        1,
+        "关",
+        "⚖️ 均衡推荐（省85%·稳速）",
+        "关",
+        "原生自动",
+        512,
+        1536,
+        8192
+      ],
+      "widgets_values_named": {
+        "省显存档位": "② 轻度（省一点，画面完全不变）",
+        "前馈分块": 1,
+        "分块触发长度": 4096,
+        "注意力头分组": 1,
+        "分组投影": "关",
+        "SLA加速档位": "⚖️ 均衡推荐（省85%·稳速）",
+        "预取诊断": "关",
+        "权重预取策略": "原生自动",
+        "驻留上限_MiB": 512,
+        "显存余量_MiB": 1536,
+        "权重驻留预算_MiB": 8192
+      }
+    },
+    {
+      "id": 153,
+      "type": "ManualSigmas",
+      "pos": [
+        7840.353909793139,
+        4567.677100106861
+      ],
+      "size": [
+        242.6402198470123,
+        68.09466698993492
+      ],
+      "flags": {
+        "disabled": false
+      },
+      "order": 11,
+      "mode": 0,
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.42.0",
+        "Node name for S&R": "ManualSigmas"
+      },
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "SIGMAS",
+          "type": "SIGMAS",
+          "links": [
+            286
+          ]
+        }
+      ],
+      "title": "4步",
+      "widgets_values": [
+        "1.000, 0.890, 0.699, 0.392, 0.0"
+      ],
+      "widgets_values_named": {
+        "sigmas": "1.000, 0.890, 0.699, 0.392, 0.0"
+      }
+    },
+    {
+      "id": 155,
+      "type": "BanZhang_BEN3_RMBG",
+      "pos": [
+        6729.477298510951,
+        4290.357954255517
+      ],
+      "size": [
+        279.8515625,
+        230
+      ],
+      "flags": {},
+      "order": 13,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "BanZhang_BEN3_RMBG"
+      },
+      "inputs": [
+        {
+          "name": "🖼️ 图像1",
+          "type": "IMAGE",
+          "link": 290
+        },
+        {
+          "name": "🖼️ 图像2",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": 291
+        },
+        {
+          "name": "🖼️ 图像3",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": 292
+        }
+      ],
+      "outputs": [
+        {
+          "name": "🖼️ 抠图1",
+          "type": "IMAGE",
+          "links": [
+            293
+          ]
+        },
+        {
+          "name": "🖼️ 抠图2",
+          "type": "IMAGE",
+          "links": [
+            294
+          ]
+        },
+        {
+          "name": "🖼️ 抠图3",
+          "type": "IMAGE",
+          "links": [
+            295
+          ]
+        },
+        {
+          "name": "🎭 遮罩1",
+          "type": "MASK",
+          "links": null
+        },
+        {
+          "name": "🎭 遮罩2",
+          "type": "MASK",
+          "links": null
+        },
+        {
+          "name": "🎭 遮罩3",
+          "type": "MASK",
+          "links": null
+        }
+      ],
+      "widgets_values": [
+        "ben3_fp16.safetensors",
+        "纯白 (#FFFFFF)",
+        "1024",
+        true
+      ],
+      "widgets_values_named": {
+        "📦 本地模型": "ben3_fp16.safetensors",
+        "🎨 背景颜色": "纯白 (#FFFFFF)",
+        "📐 推理尺寸": "1024",
+        "🧹 抠完自动释放显存": true
+      }
+    }
+  ],
+  "links": [
+    [
+      204,
+      116,
+      0,
+      118,
+      0,
+      "MODEL"
+    ],
+    [
+      220,
+      127,
+      0,
+      130,
+      0,
+      "MODEL"
+    ],
+    [
+      227,
+      114,
+      0,
+      134,
+      0,
+      "VAE"
+    ],
+    [
+      228,
+      132,
+      0,
+      134,
+      1,
+      "LATENT"
+    ],
+    [
+      234,
+      125,
+      0,
+      137,
+      0,
+      "MOGE_MODEL"
+    ],
+    [
+      240,
+      139,
+      0,
+      140,
+      0,
+      "RELAYVSR_MODEL"
+    ],
+    [
+      243,
+      142,
+      2,
+      143,
+      1,
+      "SHOT_MANIFEST"
+    ],
+    [
+      246,
+      135,
+      0,
+      143,
+      0,
+      "IMAGE"
+    ],
+    [
+      250,
+      138,
+      1,
+      142,
+      0,
+      "IMAGE"
+    ],
+    [
+      253,
+      142,
+      0,
+      137,
+      1,
+      "IMAGE"
+    ],
+    [
+      268,
+      145,
+      0,
+      133,
+      0,
+      "CONDITIONING"
+    ],
+    [
+      279,
+      118,
+      0,
+      127,
+      0,
+      "MODEL"
+    ],
+    [
+      280,
+      115,
+      0,
+      151,
+      0,
+      "MODEL"
+    ],
+    [
+      282,
+      151,
+      0,
+      116,
+      0,
+      "MODEL"
+    ],
+    [
+      285,
+      130,
+      0,
+      132,
+      0,
+      "MODEL"
+    ],
+    [
+      290,
+      124,
+      0,
+      155,
+      0,
+      "IMAGE"
+    ],
+    [
+      255,
+      142,
+      0,
+      145,
+      0,
+      "IMAGE"
+    ],
+    [
+      202,
+      112,
+      0,
+      115,
+      0,
+      "MODEL"
+    ],
+    [
+      267,
+      145,
+      0,
+      132,
+      6,
+      "CONDITIONING"
+    ],
+    [
+      223,
+      133,
+      0,
+      132,
+      7,
+      "CONDITIONING"
+    ],
+    [
+      269,
+      145,
+      1,
+      132,
+      8,
+      "LATENT"
+    ],
+    [
+      286,
+      153,
+      0,
+      132,
+      10,
+      "SIGMAS"
+    ],
+    [
+      229,
+      134,
+      0,
+      135,
+      0,
+      "IMAGE"
+    ],
+    [
+      270,
+      145,
+      6,
+      135,
+      2,
+      "AUDIO"
+    ],
+    [
+      249,
+      144,
+      1,
+      140,
+      1,
+      "VIDEO"
+    ],
+    [
+      244,
+      138,
+      2,
+      142,
+      1,
+      "AUDIO"
+    ],
+    [
+      245,
+      138,
+      2,
+      143,
+      2,
+      "AUDIO"
+    ],
+    [
+      247,
+      143,
+      0,
+      144,
+      0,
+      "IMAGE"
+    ],
+    [
+      248,
+      143,
+      1,
+      144,
+      2,
+      "AUDIO"
+    ],
+    [
+      256,
+      122,
+      0,
+      145,
+      8,
+      "MODEL"
+    ],
+    [
+      257,
+      122,
+      1,
+      145,
+      9,
+      "CLIP"
+    ],
+    [
+      258,
+      113,
+      0,
+      145,
+      10,
+      "CLIP"
+    ],
+    [
+      259,
+      114,
+      0,
+      145,
+      11,
+      "VAE"
+    ],
+    [
+      260,
+      121,
+      0,
+      145,
+      12,
+      "VAE"
+    ],
+    [
+      293,
+      155,
+      0,
+      145,
+      13,
+      "IMAGE"
+    ],
+    [
+      294,
+      155,
+      1,
+      145,
+      14,
+      "IMAGE"
+    ],
+    [
+      295,
+      155,
+      2,
+      145,
+      15,
+      "IMAGE"
+    ],
+    [
+      264,
+      137,
+      0,
+      145,
+      16,
+      "IMAGE"
+    ],
+    [
+      265,
+      142,
+      1,
+      145,
+      18,
+      "AUDIO"
+    ],
+    [
+      266,
+      142,
+      2,
+      145,
+      19,
+      "SHOT_MANIFEST"
+    ],
+    [
+      277,
+      140,
+      0,
+      147,
+      2,
+      "VIDEO"
+    ],
+    [
+      276,
+      138,
+      0,
+      147,
+      3,
+      "VIDEO"
+    ],
+    [
+      278,
+      147,
+      1,
+      150,
+      1,
+      "VIDEO"
+    ],
+    [
+      296,
+      144,
+      2,
+      150,
+      2,
+      "AUDIO"
+    ],
+    [
+      291,
+      128,
+      0,
+      155,
+      1,
+      "IMAGE"
+    ],
+    [
+      292,
+      129,
+      0,
+      155,
+      2,
+      "IMAGE"
+    ]
+  ],
+  "groups": [],
+  "config": {},
+  "extra": {
+    "ds": {
+      "scale": 0.8726216072929923,
+      "offset": [
+        -5504.539967684949,
+        -3839.7519484415184
+      ]
+    },
+    "frontendVersion": "1.61.17",
+    "VHS_latentpreview": true,
+    "VHS_latentpreviewrate": 0,
+    "VHS_MetadataImage": true,
+    "VHS_KeepIntermediate": true
+  },
+  "extensions": {
+    "seed_widgets": {
+      "132": 0
+    }
+  },
+  "version": 0.4,
+  "seed_widgets": {
+    "132": 0
+  }
+}

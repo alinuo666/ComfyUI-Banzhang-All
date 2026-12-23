@@ -795,26 +795,8 @@ MAX_AUDIOS = 3
 REF_FPS_MIN = 4
 REF_FPS_MAX = 24
 
-# 空输入时没有词会退化成不可控的废片；给一段中性运镜词，让默认出片可预期。
-DEFAULT_SHOT_LINE = """subject_definitions:
-博主像素小人：扁平像素风格男性小人，深色短发、黑框眼镜、胸前像素字"班长captain"名牌，动作逐格跳动。
-导演台海报格：亮色底上的巨型像素海报版面单元，每一拍硬切重组一次，大海报像素粗体字是画面第一主体。
-summary:
-[reference generation] 目标视频为10秒像素波普风MV卡点快闪：亮色高对比底上，整片视频是一张不断被重排的巨型像素海报，每一拍版式硬切重组、色块翻面、博主像素小人在海报格间逐格跳动，结尾所有元素定格拼成一张完整引流封面；10个镜头、共10秒。
-detailed_description:
-全片为亮色像素波普风：奶白、荧光柠檬黄、正红、电光蓝、荧光粉高对比限色，偏移硬阴影与半调网点表达明暗，粗黑轮廓勾边、无渐变无抗锯齿；无摄影机，全部由海报版面硬切重组驱动，逐格跳变配块状残影；满版与极端留白交替，每次硬切同时跳换底色。
-[Shot 1] 荧光柠檬黄底满版海报格A，博主像素小人居中站立，头顶巨型像素粗体"导演台"三字压场，粗黑轮廓与偏移硬阴影；小人逐格挥手，结束于居中满版构图。
-[Shot 2] At 00:00.900, the camera cuts to 硬切跳色至奶白底，版面重组：巨型字"ComfyUI"横贯画面上三分之一，下方一排像素方块图标逐格翻转显形；留白占下半部，结束于上满下空的版式。
-[Shot 3] At 00:01.800, the camera cuts to 硬切至正红底满版，巨型像素字"三采工作流"两行压屏，字间夹着马赛克小块飘落；博主像素小人从字缝间探头，结束于满版无留白构图。
-[Shot 4] At 00:02.600, the camera cuts to 硬切回奶白底，色块翻面：电光蓝色块从左侧滑入把画面切成两半，博主像素小人逐格跳过色块边缘，块状残影拖尾；结束于对角分割构图。
-[Shot 5] At 00:03.300, the camera cuts to 硬切至荧光粉底，巨型字"6G显存"居中压场，字下一台像素小主机图标逐格吞吐马赛克块；四周大面积留白，结束于居中极简版式。
-[Shot 6] At 00:04.000, the camera cuts to 硬切至奶白底分屏：左半屏的模糊视频相同画面，右高清视频相同画面，中线一条正红像素箭头从左指向右；对比构图定格一拍，结束于左右对峙版式。
-[Shot 7] At 00:05.200, the camera cuts to 硬切至电光蓝底，巨型字"高清视频"砸入，笔画带块状残影重影；博主像素小人在字下逐格蹦跳，像素碎屑四溅；结束于满版动态构图。
-[Shot 8] At 00:06.400, the camera cuts to 硬切回奶白底，博主像素小人坐上居中的像素导演台，身后四块监视器屏幕逐格亮起，屏幕内视频正在聚合变清晰；前景台面、中景小人、背景屏幕三层平面错位，结束于导演台掌镜构图。
-[Shot 9] At 00:08.000, the camera cuts to 硬切至极端留白：荧光柠檬黄底上仅一行小号像素字"原创三采工作流与导演台·从零学短剧可找我学"居中逐字打出，其余全部空白；结束于极简悬停版式。
-[Shot 10] At 00:09.000, the camera cuts to 长定格封面帧：奶白底，"班长captain"巨型像素粗体居中压场，其下"三采工作流·6G也能出片"，底部正红像素条内白字"班长"；所有色块与字对齐归位，全片唯一一次长停留，结束于完整可传播的海报构图。
-overall_soundscape: 每次硬切对应一记方波"咔哒"翻页音与色块碰撞声；小人的逐格动作配8-bit跳跃音，马赛克吞吐配方块摩擦短音；结尾定格处所有音效收干净，只留一声快门脆响。
-non_diegetic_music: 约128BPM的8-bit电子快拍，方波主旋律配噪声镲，每个重拍对应一次版面硬切与跳色；第9镜留白段音乐抽掉打击乐只留单音旋律悬停，结尾定格收在一记重低音正拍上。"""
+# 内置默认镜头词已移除（2026-12-23）：空提示词一律按 0 字送模型，避免污染外部导入视频或无词重绘。
+DEFAULT_SHOT_LINE = ""
 
 
 def _clamp_ref_fps(v):
@@ -2173,8 +2155,7 @@ def _resolve_wired_content(cfg, refs, prompt_text, log=None, has_external_media=
     """段内容的唯一写入口：接线才生效，断线即空。
 
     词与参考素材不再从面板镜像 / 中央库兜底 —— 连线是它们唯一的来源。
-    判据只看这里收口后的**最终词**：上游（含文案台中央库兜底）无论从哪里
-    补回旧词，只要最终非空就不套默认镜头，避免「看着空、其实有词」误判。
+    空提示词一律按 0 字送模型，不再注入任何内置默认演示词。
 
     ⚠ 边界（20261108）：first / last **不归本函数**。它们是 fl2va 的面板槽位
     锚点、在 SEG_KEY_OWNER 里归 submit，由 parse_h3_data 从 h3_data.slots 解析；
@@ -2187,22 +2168,12 @@ def _resolve_wired_content(cfg, refs, prompt_text, log=None, has_external_media=
         return len([s for s in (cfg.get(kind) or [])
                     if isinstance(s, dict) and (s.get("file") or s.get("asset_file"))])
 
-    _has_slot_media = (
-        bool(has_external_media)
-        or _n("images") > 0 or _n("videos") > 0 or _n("audios") > 0
-        or bool(isinstance(cfg.get("first"), dict)
-                and (cfg["first"].get("file") or cfg["first"].get("asset_file")))
-        or bool(isinstance(cfg.get("last"), dict)
-                and (cfg["last"].get("file") or cfg["last"].get("asset_file")))
-    )
-    if not str(cfg["prompt"]).strip():
-        if not _has_slot_media:
-            cfg["prompt"] = DEFAULT_SHOT_LINE
-            if log and str(DEFAULT_SHOT_LINE).strip():
-                log("【默认镜头】媒体架与文案台均为空，已套用默认镜头词 %d 字"
-                    % len(DEFAULT_SHOT_LINE))
-        elif log:
-            log("【默认镜头】媒体架或首/尾帧已有参考素材，跳过默认镜头词（按空提示词继续）")
+    _ = has_external_media
+    if not str(cfg["prompt"]).strip() and str(DEFAULT_SHOT_LINE).strip():
+        cfg["prompt"] = DEFAULT_SHOT_LINE
+        if log:
+            log("【默认镜头】媒体架与文案台均为空，已套用默认镜头词 %d 字"
+                % len(DEFAULT_SHOT_LINE))
     if log:
         words = str(cfg.get("prompt") or "")
         src = "接线" if (refs or prompt_text is not None) else "未接线"

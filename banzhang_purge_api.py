@@ -79,4 +79,11 @@ async def banzhang_purge(request):
                               "before": before, "after": after})
 
 
-print("[班长全家桶] 🧹 顶栏「全卸载」接口已注册：POST /banzhang/purge")
+@PromptServer.instance.routes.get("/banzhang/sysinfo")
+async def banzhang_sysinfo(request):
+    """顶栏显存/内存只读快照接口，供前端在 WebSocket 推送滞后时主动兜底刷新。"""
+    data = await asyncio.to_thread(_snapshot)
+    return web.json_response(data)
+
+
+print("[班长全家桶] 🧹 顶栏「全卸载」接口已注册：POST /banzhang/purge | GET /banzhang/sysinfo")

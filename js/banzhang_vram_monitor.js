@@ -4,13 +4,14 @@ import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
 
 const EVENT_NAME = "vram_reserved.monitor";
-const STALE_MS = 10000;      // 超过 10 秒没数据 = 视为离线
+const POLL_FALLBACK_MS = 3000; // 超过 3 秒没收到推送时，主动拉一次只读快照兜底（永不切离线）
 const DEFAULT_WARN = 85;     // 红色告警阈值（%），可在 ComfyUI 设置里改
 
 const GB = 1024 * 1024 * 1024;
 let warnThreshold = DEFAULT_WARN;
 let lastData = null;
 let lastUpdate = 0;
+let polling = false;
 let root = null;
 let shell = null;
 
@@ -51,10 +52,6 @@ const CSS = `
 .bz-mon-val {
   font:11px/1 ui-monospace,Consolas,"Courier New",monospace;
   color:#F0F0F0; min-width:62px; text-align:right; white-space:nowrap;
-}
-.bz-mon.offline { opacity:.45; }
-.bz-mon.offline .bz-mon-fill {
-  background:#666; animation:none; width:100% !important;
 }
 .bz-mon.compact { padding:0 8px; }
 .bz-mon.compact .bz-mon-label,
@@ -194,11 +191,12 @@ const pctOf = (used, total) => (total > 0 ? ((used / total) * 100).toFixed(0) + 
 
 function setItem(item, used, total) {
     const ok = total > 0;
-    const pct = ok ? Math.min(100, (used / total) * 100) : 0;
+    const rawPct = ok ? Math.min(100, (used / total) * 100) : 0;
+    const barPct = rawPct >= 99 ? 100 : rawPct;
     // 三档：正常金 → 阈值下 15 个点开始变橙 → 到阈值变红并轻微呼吸
-    const crit = ok && pct >= warnThreshold;
-    const warn = ok && !crit && pct >= warnThreshold - 15;
-    item.fill.style.width = pct.toFixed(1) + "%";
+    const crit = ok && rawPct >= warnThreshold;
+    const warn = ok && !crit && rawPct >= warnThreshold - 15;
+    item.fill.style.width = barPct.toFixed(1) + "%";
     item.fill.classList.toggle("crit", crit);
     item.fill.classList.toggle("warn", warn);
     item.val.textContent = ok
@@ -206,12 +204,8 @@ function setItem(item, used, total) {
         : "--/--";
 }
 
-function updateTooltip(offline) {
+function updateTooltip() {
     if (!root) return;
-    if (offline) {
-        root.title = "⚠️ 已超过 10 秒没收到服务器数据，显示的可能不是实时值。\n（点击可折叠/展开）";
-        return;
-    }
     if (!lastData) {
         root.title = "显存 / 内存监控：等待服务器数据…\n（点击可折叠/展开）";
         return;
@@ -225,22 +219,29 @@ function updateTooltip(offline) {
         `（点击可折叠/展开；${Math.max(0, warnThreshold - 15)}% 起变橙、${warnThreshold}% 起变红，可在设置里调）`;
 }
 
-function markOffline() {
-    if (!root || root.classList.contains("offline")) return;
-    root.classList.add("offline");
-    vram.val.textContent = "离线";
-    ram.val.textContent = "离线";
-    updateTooltip(true);
-}
-
 function apply(data) {
     lastData = data;
     lastUpdate = Date.now();
     if (!root) return;
-    root.classList.remove("offline");
     setItem(vram, data.vram_used || 0, data.vram_total || 0);
     setItem(ram, data.ram_used || 0, data.ram_total || 0);
-    updateTooltip(false);
+    updateTooltip();
+}
+
+async function pollSnapshot() {
+    if (polling) return;
+    polling = true;
+    try {
+        const res = await api.fetchApi("/banzhang/sysinfo");
+        if (res.ok) {
+            const d = await res.json();
+            if (d && (d.vram_total > 0 || d.ram_total > 0)) apply(d);
+        }
+    } catch (e) {
+        /* 静默重试，永不切离线、不抹掉当前读数 */
+    } finally {
+        polling = false;
+    }
 }
 
 function mount() {
@@ -267,7 +268,7 @@ app.registerExtension({
         root.appendChild(vram.el);
         root.appendChild(ram.el);
         root.addEventListener("click", () => root.classList.toggle("compact"));
-        updateTooltip(false);
+        updateTooltip();
 
         // 胶囊和按钮是一个整体：显示开关要一起隐藏，不然关了监控按钮还杵在那
         shell = document.createElement("div");
@@ -288,10 +289,13 @@ app.registerExtension({
             if (e?.detail) apply(e.detail);
         });
 
-        // 断线检测：超过 10 秒没更新就变灰标注「离线」
+        // 首次加载与高负载兜底：超过 3 秒没收到推送时主动拉一次只读快照，永不切离线
+        pollSnapshot();
         setInterval(() => {
-            if (lastUpdate && Date.now() - lastUpdate > STALE_MS) markOffline();
-        }, 1000);
+            if (!lastUpdate || Date.now() - lastUpdate >= POLL_FALLBACK_MS) {
+                pollSnapshot();
+            }
+        }, POLL_FALLBACK_MS);
 
         // 设置项（注册失败也不影响监控本身）
         try {

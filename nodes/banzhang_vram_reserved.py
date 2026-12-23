@@ -266,5 +266,5 @@ class _MonitorThread(threading.Thread):
             self._stop.wait(self.rate)
 
 
-_monitor = _MonitorThread(rate=1.5)
+_monitor = _MonitorThread(rate=1.0)
 _monitor.start()

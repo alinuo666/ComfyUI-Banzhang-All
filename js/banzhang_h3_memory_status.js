@@ -119,7 +119,7 @@ function mount(node) {
     .bz-h3-vram .bz-lines {border-top:1px solid color-mix(in srgb,currentColor 14%,transparent);padding:5px 0;}
     .bz-h3-vram .bz-lines .bz-row {padding:2px 0;}
     .bz-h3-vram .bz-lines span:first-child {opacity:.78;flex:none}
-    .bz-h3-vram .bz-lines span:last-child {overflow-wrap:anywhere;text-align:right}
+    .bz-h3-vram .bz-lines span:last-child {min-width:0;overflow-wrap:anywhere;text-align:right}
     </style><div class="bz-body">
     <div class="bz-row"><span class="bz-device"></span><span class="bz-state" role="status"></span></div>
     <div class="bz-track"><div></div></div>
@@ -157,8 +157,9 @@ function mount(node) {
         const projection = s.hit || s.miss ? ((s.hit || 0) + " 次生效" + (s.miss ? " · " + s.miss + " 次回退" : "")) : "未调用";
         const values = [s.tier, s.resident == null ? null : gb(s.resident) + " GiB",
             s.chunks ? s.chunks + " 块" : "沿用原生", s.groups ? s.groups + " 组" : "未分组",
-            projection + (s.reason ? "（" + s.reason + "）" : ""), acceleration(s)];
+            projection, acceleration(s)];
         fields.forEach((field,i) => { field.textContent = s.phase ? values[i] || "—" : "—"; });
+        fields[4].title = s.phase && s.reason ? s.reason : "";
     }
     render({});
     idleDevice().then(s => { if (!received) render(s); });

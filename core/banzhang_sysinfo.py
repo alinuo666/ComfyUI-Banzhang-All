@@ -9,10 +9,13 @@
 """
 
 import subprocess
+import sys
+import threading
 
 # ---------------------------------------------------------------- pynvml
 pynvml = None
 PYNVML_INSTALLED = False
+_nvml_handle = None
 try:
     import pynvml as _pynvml
     _pynvml.nvmlInit()
@@ -31,15 +34,123 @@ except ImportError:
     PSUTIL_INSTALLED = False
 
 
+# ---------------------------------------------------------------- Windows PDH
+# Windows WDDM 下，显存跑满并溢出到共享内存时，NVML 的 mem.used 经常比
+# 任务管理器「专用 GPU 内存」低报 1~3 GB。这里通过 PDH 英文计数器读取与
+# 任务管理器同源的 Dedicated Usage（初始化后每次采样约 0.01ms）。
+_pdh_lock = threading.Lock()
+_pdh_inited = False
+_pdh_ok = False
+_pdh_dll = None
+_pdh_query = None
+_pdh_counter = None
+_pdh_item_cls = None
+
+
+def _get_win_dedicated_vram(limit_bytes=0):
+    """读取 Windows 任务管理器同源的专用 GPU 内存已用字节数；不可用时返回 0。"""
+    if sys.platform != "win32":
+        return 0
+    global _pdh_inited, _pdh_ok, _pdh_dll, _pdh_query, _pdh_counter, _pdh_item_cls
+    with _pdh_lock:
+        if not _pdh_inited:
+            _pdh_inited = True
+            try:
+                import ctypes
+                from ctypes import wintypes
+
+                class _PDH_VAL(ctypes.Structure):
+                    _fields_ = [("CStatus", wintypes.DWORD), ("longValue", ctypes.c_longlong)]
+
+                class _PDH_ITEM(ctypes.Structure):
+                    _fields_ = [("szName", wintypes.LPWSTR), ("FmtValue", _PDH_VAL)]
+
+                pdh = ctypes.windll.pdh
+                h_query = wintypes.HANDLE()
+                h_counter = wintypes.HANDLE()
+                if pdh.PdhOpenQueryW(None, 0, ctypes.byref(h_query)) == 0:
+                    path = r"\GPU Adapter Memory(*)\Dedicated Usage"
+                    if pdh.PdhAddEnglishCounterW(h_query, path, 0, ctypes.byref(h_counter)) == 0:
+                        _pdh_dll = pdh
+                        _pdh_query = h_query
+                        _pdh_counter = h_counter
+                        _pdh_item_cls = _PDH_ITEM
+                        _pdh_ok = True
+                    else:
+                        pdh.PdhCloseQuery(h_query)
+            except Exception:
+                _pdh_ok = False
+
+        if not _pdh_ok:
+            return 0
+
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            if _pdh_dll.PdhCollectQueryData(_pdh_query) != 0:
+                return 0
+            buf_size = wintypes.DWORD(0)
+            item_count = wintypes.DWORD(0)
+            PDH_FMT_LARGE = 0x00000400
+            _pdh_dll.PdhGetFormattedCounterArrayW(
+                _pdh_counter, PDH_FMT_LARGE, ctypes.byref(buf_size), ctypes.byref(item_count), None
+            )
+            if buf_size.value <= 0 or item_count.value <= 0:
+                return 0
+            buf = (ctypes.c_byte * buf_size.value)()
+            if _pdh_dll.PdhGetFormattedCounterArrayW(
+                _pdh_counter, PDH_FMT_LARGE, ctypes.byref(buf_size), ctypes.byref(item_count), buf
+            ) != 0:
+                return 0
+            items = ctypes.cast(buf, ctypes.POINTER(_pdh_item_cls))
+            best = 0
+            for i in range(item_count.value):
+                val = int(items[i].FmtValue.longValue)
+                if val <= 0:
+                    continue
+                if limit_bytes > 0 and val > limit_bytes:
+                    val = int(limit_bytes)
+                if val > best:
+                    best = val
+            return best
+        except Exception:
+            return 0
+
+
+def _get_nvml_handle():
+    global _nvml_handle
+    if _nvml_handle is not None:
+        return _nvml_handle
+    idx = 0
+    try:
+        import torch
+        if torch.cuda.is_available():
+            idx = int(torch.cuda.current_device())
+    except Exception:
+        idx = 0
+    try:
+        _nvml_handle = pynvml.nvmlDeviceGetHandleByIndex(idx)
+    except Exception:
+        _nvml_handle = pynvml.nvmlDeviceGetHandleByIndex(0)
+    return _nvml_handle
+
+
 def get_gpu_info():
     """显存读数：(总字节, 已用字节, 来源)。全部失败时返回 (0, 0, '失败')。"""
 
-    # 方案 A：NVIDIA 驱动（最准，含其他程序占用）
+    # 方案 A：NVIDIA 驱动 + Windows 任务管理器专用显存取较大值（消除 WDDM 满载低报）
     if PYNVML_INSTALLED:
         try:
-            handle = pynvml.nvmlDeviceGetHandleByIndex(0)
+            handle = _get_nvml_handle()
             mem = pynvml.nvmlDeviceGetMemoryInfo(handle)
-            return mem.total, mem.used, "NVML"
+            used = int(mem.used)
+            total = int(mem.total)
+            pdh_used = _get_win_dedicated_vram(total)
+            if pdh_used > used:
+                used = min(total, pdh_used)
+                return total, used, "NVML+PDH"
+            return total, used, "NVML"
         except Exception:
             pass
 
@@ -50,17 +161,25 @@ def get_gpu_info():
             creationflags=0x08000000  # 不弹黑窗
         )
         parts = out.decode('utf-8').strip().split(',')
-        return float(parts[0]) * 1024 * 1024, float(parts[1]) * 1024 * 1024, "CMD"
+        total = float(parts[0]) * 1024 * 1024
+        used = float(parts[1]) * 1024 * 1024
+        pdh_used = _get_win_dedicated_vram(int(total))
+        if pdh_used > used:
+            used = min(total, float(pdh_used))
+        return total, used, "CMD"
     except Exception:
         pass
 
-    # 方案 C：PyTorch（取物理显存，而非缓存池）
+    # 方案 C：PyTorch（直接读驱动余量，禁止 synchronize 避免满载卡死监控线程）
     try:
         import torch
         if torch.cuda.is_available():
-            torch.cuda.synchronize()
             free, total = torch.cuda.mem_get_info()
-            return total, total - free, "Torch"
+            used = int(total - free)
+            pdh_used = _get_win_dedicated_vram(int(total))
+            if pdh_used > used:
+                used = min(int(total), pdh_used)
+            return int(total), used, "Torch"
     except Exception:
         pass
 

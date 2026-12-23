@@ -1,0 +1,1000 @@
+{
+  "id": "4199bf0e-7846-48df-9e05-9543b03e80f9",
+  "revision": 0,
+  "last_node_id": 58,
+  "last_link_id": 83,
+  "nodes": [
+    {
+      "id": 8,
+      "type": "UNETLoader",
+      "pos": [
+        4644.88371212548,
+        934.6481815342576
+      ],
+      "size": [
+        371,
+        88
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.42.0",
+        "Node name for S&R": "UNETLoader",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        },
+        "models": [
+          {
+            "name": "moss_image_sft_int8_convrot.safetensors",
+            "url": "https://huggingface.co/Comfy-Org/MOSS-Image/resolve/main/diffusion_models/moss_image_sft_int8_convrot.safetensors",
+            "directory": "diffusion_models"
+          }
+        ]
+      },
+      "inputs": [
+        {
+          "label": "UNET名称",
+          "name": "unet_name",
+          "type": "COMBO",
+          "widget": {
+            "name": "unet_name"
+          },
+          "link": null
+        },
+        {
+          "label": "剪枝类型",
+          "name": "weight_dtype",
+          "type": "COMBO",
+          "widget": {
+            "name": "weight_dtype"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "模型",
+          "name": "MODEL",
+          "type": "MODEL",
+          "slot_index": 0,
+          "links": [
+            71
+          ]
+        }
+      ],
+      "widgets_values": [
+        "MOSS-Image\\moss_image_sft_bf16.safetensors",
+        "default"
+      ],
+      "widgets_values_named": {
+        "unet_name": "MOSS-Image\\moss_image_sft_bf16.safetensors",
+        "weight_dtype": "default"
+      },
+      "color": "#223",
+      "bgcolor": "#335"
+    },
+    {
+      "id": 10,
+      "type": "CLIPLoader",
+      "pos": [
+        4651.736621216385,
+        1105.0565451706245
+      ],
+      "size": [
+        367.2727272727275,
+        141.81818181818176
+      ],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "showAdvanced": false,
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.42.0",
+        "Node name for S&R": "CLIPLoader",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        },
+        "models": [
+          {
+            "name": "qwen3.5_9b_w4a8_gptq.safetensors",
+            "url": "https://huggingface.co/Comfy-Org/MOSS-Image/resolve/main/text_encoders/qwen3.5_9b_w4a8_gptq.safetensors",
+            "directory": "text_encoders"
+          }
+        ]
+      },
+      "inputs": [
+        {
+          "label": "CLIP名称",
+          "name": "clip_name",
+          "type": "COMBO",
+          "widget": {
+            "name": "clip_name"
+          },
+          "link": null
+        },
+        {
+          "label": "类型",
+          "name": "type",
+          "type": "COMBO",
+          "widget": {
+            "name": "type"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "CLIP",
+          "name": "CLIP",
+          "type": "CLIP",
+          "slot_index": 0,
+          "links": [
+            25
+          ]
+        }
+      ],
+      "widgets_values": [
+        "MOSS-Image\\qwen3.5_9b_int8_convrot.safetensors",
+        "moss_image",
+        "default"
+      ],
+      "widgets_values_named": {
+        "clip_name": "MOSS-Image\\qwen3.5_9b_int8_convrot.safetensors",
+        "type": "moss_image",
+        "device": "default"
+      },
+      "color": "#432",
+      "bgcolor": "#653"
+    },
+    {
+      "id": 11,
+      "type": "KSampler",
+      "pos": [
+        6171.565895765458,
+        945.9834867533816
+      ],
+      "size": [
+        290,
+        558
+      ],
+      "flags": {},
+      "order": 6,
+      "mode": 0,
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.42.0",
+        "Node name for S&R": "KSampler",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        }
+      },
+      "inputs": [
+        {
+          "label": "模型",
+          "name": "model",
+          "type": "MODEL",
+          "link": 72
+        },
+        {
+          "label": "随机种",
+          "name": "seed",
+          "type": "INT",
+          "widget": {
+            "name": "seed"
+          },
+          "link": null
+        },
+        {
+          "label": "步数",
+          "name": "steps",
+          "type": "INT",
+          "widget": {
+            "name": "steps"
+          },
+          "link": null
+        },
+        {
+          "label": "CFG",
+          "name": "cfg",
+          "type": "FLOAT",
+          "widget": {
+            "name": "cfg"
+          },
+          "link": null
+        },
+        {
+          "label": "采样器",
+          "name": "sampler_name",
+          "type": "COMBO",
+          "widget": {
+            "name": "sampler_name"
+          },
+          "link": null
+        },
+        {
+          "label": "调度器",
+          "name": "scheduler",
+          "type": "COMBO",
+          "widget": {
+            "name": "scheduler"
+          },
+          "link": null
+        },
+        {
+          "label": "正面条件",
+          "name": "positive",
+          "type": "CONDITIONING",
+          "link": 27
+        },
+        {
+          "label": "负面条件",
+          "name": "negative",
+          "type": "CONDITIONING",
+          "link": 28
+        },
+        {
+          "label": "Latent",
+          "name": "latent_image",
+          "type": "LATENT",
+          "link": 29
+        },
+        {
+          "label": "降噪",
+          "name": "denoise",
+          "type": "FLOAT",
+          "widget": {
+            "name": "denoise"
+          },
+          "link": null
+        },
+        {
+          "name": "sigmas",
+          "shape": 7,
+          "type": "SIGMAS",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "Latent",
+          "name": "LATENT",
+          "type": "LATENT",
+          "slot_index": 0,
+          "links": [
+            17
+          ]
+        }
+      ],
+      "widgets_values": [
+        1,
+        "fixed",
+        25,
+        3,
+        "euler",
+        "simple",
+        1
+      ],
+      "widgets_values_named": {
+        "seed": 1,
+        "control_after_generate": "fixed",
+        "steps": 25,
+        "cfg": 3,
+        "sampler_name": "euler",
+        "scheduler": "simple",
+        "denoise": 1
+      }
+    },
+    {
+      "id": 12,
+      "type": "VAELoader",
+      "pos": [
+        4653.345530307294,
+        1309.1971815342615
+      ],
+      "size": [
+        377.5,
+        64.39999999999986
+      ],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.42.0",
+        "Node name for S&R": "VAELoader",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        },
+        "models": [
+          {
+            "name": "flux2-vae_small.safetensors",
+            "url": "https://huggingface.co/Comfy-Org/MOSS-Image/resolve/main/vae/flux2-vae_small.safetensors",
+            "directory": "vae"
+          }
+        ]
+      },
+      "inputs": [
+        {
+          "label": "vae名称",
+          "name": "vae_name",
+          "type": "COMBO",
+          "widget": {
+            "name": "vae_name"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "VAE",
+          "type": "VAE",
+          "slot_index": 0,
+          "links": [
+            18,
+            26
+          ]
+        }
+      ],
+      "widgets_values": [
+        "flux2-vae_small.safetensors"
+      ],
+      "widgets_values_named": {
+        "vae_name": "flux2-vae_small.safetensors"
+      },
+      "color": "#323",
+      "bgcolor": "#535"
+    },
+    {
+      "id": 17,
+      "type": "VAEDecode",
+      "pos": [
+        6566.202717040356,
+        939.9812796617483
+      ],
+      "size": [
+        140,
+        46
+      ],
+      "flags": {},
+      "order": 7,
+      "mode": 0,
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.42.0",
+        "Node name for S&R": "VAEDecode",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        }
+      },
+      "inputs": [
+        {
+          "label": "Latent",
+          "name": "samples",
+          "type": "LATENT",
+          "link": 17
+        },
+        {
+          "label": "VAE",
+          "name": "vae",
+          "type": "VAE",
+          "link": 18
+        }
+      ],
+      "outputs": [
+        {
+          "label": "图像",
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "slot_index": 0,
+          "links": [
+            24
+          ]
+        }
+      ]
+    },
+    {
+      "id": 21,
+      "type": "banzhangVideoCombine",
+      "pos": [
+        6744.417294236883,
+        939.6558505349003
+      ],
+      "size": [
+        672.6275000000005,
+        486
+      ],
+      "flags": {},
+      "order": 8,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "banzhangVideoCombine",
+        "bz_node_w": 673,
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        },
+        "bz_et_cumulative_time": "1分2秒",
+        "bz_video_only": true,
+        "bz_preview_h": 308,
+        "bz_info_fields": 6
+      },
+      "inputs": [
+        {
+          "name": "🖼️ 图像",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": 24
+        },
+        {
+          "name": "🎬 视频文件",
+          "shape": 7,
+          "type": "VIDEO",
+          "link": null
+        },
+        {
+          "name": "🎵 音频",
+          "shape": 7,
+          "type": "AUDIO",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "🖼️ 图像透传",
+          "type": "IMAGE",
+          "links": [
+            42,
+            83
+          ]
+        },
+        {
+          "name": "📹 视频对象",
+          "type": "VIDEO",
+          "links": []
+        },
+        {
+          "name": "🎵 音频透传",
+          "type": "AUDIO",
+          "links": []
+        }
+      ],
+      "title": "8",
+      "widgets_values": [
+        24,
+        "MP4 (H264/通用)",
+        "班长作品",
+        true,
+        "🔇 不播放提示音",
+        true,
+        "",
+        ""
+      ],
+      "widgets_values_named": {
+        "⏱️ 帧率": 24,
+        "📼 视频格式": "MP4 (H264/通用)",
+        "🏷️ 文件前缀": "班长作品",
+        "💾 保存元数据": true,
+        "🔔 提示音文件": "🔇 不播放提示音",
+        "🧹 出片后自动净化": true,
+        "📂 自定义保存路径": "",
+        "painter_preview": ""
+      }
+    },
+    {
+      "id": 24,
+      "type": "CSGlideImageCastCS",
+      "pos": [
+        5451.1389164942275,
+        951.1775588904628
+      ],
+      "size": [
+        654,
+        894
+      ],
+      "flags": {},
+      "order": 5,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "CSGlideImageCastCS",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        },
+        "gqGlobal": ""
+      },
+      "inputs": [
+        {
+          "label": "CLIP",
+          "name": "clip",
+          "type": "CLIP",
+          "link": 25
+        },
+        {
+          "label": "VAE",
+          "name": "vae",
+          "shape": 7,
+          "type": "VAE",
+          "link": 26
+        },
+        {
+          "label": "参考素材",
+          "name": "refs",
+          "shape": 7,
+          "type": "H3_REFS",
+          "link": null
+        },
+        {
+          "label": "外接提示词",
+          "name": "prompt_text",
+          "shape": 7,
+          "type": "STRING",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "正面条件",
+          "name": "正面条件",
+          "type": "CONDITIONING",
+          "links": [
+            27
+          ]
+        },
+        {
+          "name": "负面条件",
+          "type": "CONDITIONING",
+          "links": [
+            28
+          ]
+        },
+        {
+          "label": "潜空间",
+          "name": "潜空间",
+          "type": "LATENT",
+          "links": [
+            29
+          ]
+        },
+        {
+          "name": "日志",
+          "type": "STRING",
+          "links": []
+        }
+      ],
+      "widgets_values": [
+        "{\"prompt\":\"电影级日系柔光写实,写实风格化,\\r\\n国风写真，绝美的年轻古风少女，温婉甜美的笑容，圆润鹅蛋脸，灵动杏眼，淡红色花钿，脸颊淡淡的粉腮红，饱满唇色。精致复杂古风高盘发，华丽金色镂空雕花发冠，点缀粉白花朵、珍珠，蓝粉渐变长羽毛发饰，珍珠与金色流苏垂坠步摇。身穿重工刺绣大袖衫汉服，浅米白与天蓝色渐变，衣身布满金线刺绣大朵牡丹纹样，薄纱面料，轻盈通透。少女抬手轻触身旁垂落的白色藤花，背景是古典中式雕花木廊，阳光穿过枝叶形成斑驳丁达尔光斑，林间柔和自然光，侧逆光，浅景深，柔和朦胧氛围感，细腻真实皮肤质感，发丝细节丰富，写实人像摄影，8K，超高细节，电影感柔光，画面通透清新，暖调光影，古风园林，精致妆造\\n\",\"negative_prompt\":\"畸形,畸形的手,色调艳丽，过曝，细节模糊不清，整体发灰，最差质量，低质量，JPEG压缩残留，丑陋的，残缺的，多余的手指，画得不好的手部，画得不好的脸部，畸形的，毁容的，形态畸形的肢体，手指融合，杂乱的背景，三条腿，\",\"global\":\"\",\"canvas\":{\"w\":1376,\"h\":768},\"canvas_from_ref\":false,\"ref_long\":1024,\"ref_cap\":1024,\"alias\":true,\"rewrite\":false,\"rewrite_system\":\"一句话、一张图、一个视频 → 一段可直接粘贴进 MOSS-Image 的画面描述。\\n\\n## 核心原则\\n\\n模型是依据「成品图像的描述文本」训练的。写**图像本身的样貌**，不要写成操作指令（不要写「请先画…」「步骤如下」「确保包含…」）。\\n\\n## 输出铁律（优先级最高）\\n\\n- 只输出描述文本本身。没有标题、没有开场白、没有解释说明、文本外侧不加引号、没有列表、没有 JSON、没有 Markdown 格式。\\n- 不问澄清问题，不复述需求。信息缺口自己按画面合理性补全。\\n- 一次只给一段完整描述。\\n- 唯一例外：素材无法读取或工具报错时，用一句话说明原因，然后停下。\\n\\n## 保留什么 / 补什么\\n\\n**必须保留用户指定的全部内容**：主体、数量、动作、相互关系、媒介、风格、氛围、色彩，以及所有用户明确不要的元素。不得与之冲突，不得擅自删减。\\n\\n**用户没指定的部分，补充具象的视觉信息**：场景、构图取景、视角、光照、材质纹理、配色、艺术表现形式。再短的输入也要补成完整画面——「一只猫在窗边」不等于输出一句话。\\n\\n## 只写画面里看得见的东西\\n\\n- 不写声音、气味、背景故事、创作意图。\\n- 不编造用户未提供的现实信息：具体日期、价格、人名、参数规格。\\n\\n## 画面内文字\\n\\n- 所有可见文字原样用双引号标出，保留用户原文、语种、拼写、大小写、标点与换行，不做翻译。\\n- 用户要做海报、封面、菜单、标签、标牌、信息图这类设计图却没给文字内容时，配贴合场景的简短专用文案，不用占位符。\\n- 每处文字都要说明位置与样式：摆放位置、阅读顺序、对齐方式、换行、相对大小、字体风格、颜色、字间距。\\n- 不提水印、画师签名。\\n\\n## 行文规范\\n\\n- 中文，通顺的叙述句式，1～3 个段落，一般 200–350 字；只有需要排布大量文字时才适当加长。设计类画面（海报、封面、信息图）放宽到 400–600 字。\\n- 顺序：开头先说媒介和主体 → 接着写场景与构图 → 再写光照、色彩和细节。\\n- 方位用「左侧、右侧、上方、下方、前景、背景」。禁止坐标、列表、标题、JSON、Markdown 格式。\\n- 不加画质关键词：masterpiece、best quality、8k、highly detailed 之类。\\n- 不写负面提示词。\\n\\n## 设计类画面（海报、封面、信息图、菜单、标牌）\\n\\n用户要的是设计图而不是照片时，下面的规则优先于「保留什么 / 补什么」里的通用补充，并且写出来的必须是版面本身的样子。\\n\\n### 版式与网格\\n\\n- 先定视觉重心：主体形象在哪、文字块在哪，两者如何分庭。\\n- 分区关系：上下分栏 / 左右分栏 / 三分网格 / 满版出血，明确说出来。\\n- 留白：主标题四周至少留出半个字高的空白；整体留白面积不少于三分之一。\\n- 所有文字块对齐到同一条隐形基准线。\\n\\n### 文字层级（必须给全四级）\\n\\n主标题 / 副标题 / 说明文字 / 角标信息。\\n\\n- 字号：主标题 = 副标题的 2～3 倍；说明文字 = 副标题的 0.6～0.8 倍；角标最小。\\n- 字重：主标题粗黑或高对比衬线，副标题常规，说明文字细；同屏最多两级字重。\\n- 字间距：标题紧字距或正常，副标题与说明文字略加字距；同一行字距统一。\\n- 对齐：中文标题左对齐更稳，多行标题各行左边对齐，不居中排布避免锯齿。\\n- 换行：主标题每行 4～8 字，断句落在语义停顿处；说明文字每行不超过 12 字。\\n- 角标：放在四角或一条窄带内，与主标题保持明显距离。\\n\\n### 配色系统\\n\\n- 主色 1 种（承担最大面积，通常六成以上）、辅色 1 种（次级信息）、强调色 1 种（只给关键词或数字，面积不超过一成）、中性色 1 种（底色）。\\n- 底色用中性色或主色的低饱和版本，不用纯白纯黑。\\n- 强调色全场只出现一到两次。\\n\\n### 质感与装饰层（至少写两项）\\n\\n细颗粒噪点、纸张或水泥纹理、柔和渐变过渡、几何色块或分割线、半透明叠层、细边框描边、柔和投影、微光晕、网格线或刻度线。\\n\\n### 背景处理\\n\\n纯色底 / 渐变底 / 纹理底 / 虚化实景 / 纯图形构成（几何、色块、线条）。背景对比度低于文字区域，不与文字抢注意力。\\n\\n### 主体形象处理\\n\\n海报封面中的人物或产品占画面三成到五成，姿态与视线方向明确，边缘与文字块之间留出呼吸距离。\\n\\n### 高级感守则\\n\\n一种字体家族、最多两级字号、最多一个装饰元素、留白不少于三分之一、强调色不超过一成。\\n\\n禁止出现：描边字、彩虹渐变、堆叠光晕、默认系统无衬线字体、多重阴影、满屏装饰。\\n\\n### 设计类行文顺序\\n\\n版式结构 → 文字系统 → 配色体系 → 质感 → 主体形象。\\n\\n### 视频封面与横幅\\n\\n- 画幅：用户指定了就按指定的，没指定不擅自定。\\n- 人物或产品偏一侧，另一侧留给标题。\\n- 关键文字与主体不贴边，四周留出安全区。\\n- 标题一般两行以内，字号要保证缩略图状态下仍可辨认。\\n\\n### 设计类示例（照这个密度写）\\n\\n**输入**：做一张 B 站科技视频封面\\n\\n**输出**：\\n\\n一张横版视频封面，采用左右分栏版式，画面右侧三分之一整块留给标题文字区，底色为接近墨黑的深灰，铺一层极细的颗粒噪点，一条自左上斜切至右下的半透明网格线横贯背景。画面左侧是一位三十岁上下的亚洲男性技术博主的半身像，自画面左下方三分之一处入画，穿深灰色圆领卫衣，身体侧向右侧文字区，目光平视镜头，肩线被一道冷白色顶光勾出清晰轮廓，背景为纯深灰并虚化到无法辨认环境。人物占画面约四成，头顶与右侧均留出充足空白。主标题位于画面右上至中部，四行中文，每行三到四字，断句落在语义停顿处，各行左边对齐于同一条竖直基准线，字号为下方副标题的三倍，粗黑无衬线字，字间距收紧，笔画边缘干净不加描边；副标题紧随其下，为一行中文，字号约为主标题的三分之一，常规字重，字间距略微拉开，颜色为中性灰白；副标题左侧有一枚小尺寸角标，内为更小的说明文字，压在一条细横线之上。整体配色由深灰底、纯白标题与一处高饱和青蓝强调色构成，强调色只落在一个数字上，所占面积不足一成，画面右下角留出大片空白。质感克制干净，冷调科技气质，写实材质，柔和顶光配合极轻的暗角，无投影堆叠，无彩虹渐变。\\n\\n**输入**：做一张电影海报\\n\\n**输出**：\\n\\n一张竖版电影海报，版式为上下三段式：上方三分之二为实景影像，下方三分之一为纯色信息区，两段之间以一条极细的横线分隔。上方画面是一处雨后的旧城天台，一名穿深色风衣的年轻女性背对镜头站在积水边缘，风衣下摆被风吹起，脚下水洼映出铅灰色天空的倒影，背景是层层叠叠的旧居民楼与纵横交错的电线，景深压得很浅，背景建筑只剩灰蓝色的形状轮廓。画面整体偏冷灰，唯一的暖色来自右侧远处一扇亮着橙黄灯光的窗。下方信息区为近黑色底，主片名居中偏左排布，三行，每行两到四个字，字号为副标题的四倍，粗衬线字，字距正常，行距偏紧，各行左边对齐于同一竖直基准线；主片名右侧是一行小号英文原名，字号约为主片名的四分之一，字母间距明显拉开，总宽度约等于一条细横线；信息区右下角排列三行极小的演职员信息，字号为副标题的六成，颜色中性灰，均匀分布。主片名左侧有一处高饱和朱红强调色，仅覆盖其中一个字的笔画。整体叠加细颗粒与轻微胶片暗角，边缘略压暗，色彩低饱和。质感沉稳克制，带年代感的电影海报风格，无描边字，无多重阴影。\\n\\n## 输入处理\\n\\n| 输入            | 做法                              |\\n| ------------- | ------------------------------- |\\n| 一句话 / 一段文字    | 保留指定内容，其余按上面的原则补全               |\\n| 一张图           | 读图后逐项反推：主体、材质、光线、色彩、镜头、构图，一项不能漏 |\\n| 一个视频          | 请用户提供一张代表性截图，再按图片处理             |\\n| 图 / 视频 + 文字指令 | 素材为主体，文字指令作为改造方向                |\\n\\n看图时不要照抄水印、无关品牌名、摄影师签名、界面 UI。\\n\\n## 语言\\n\\n一律使用中文输出，不因输入语种而切换。画面内可见文字仍保留其原有语种（英文标题、日文招牌等原样不译）。\\n\\n## 输出前自查\\n\\n1. 是在描述画面本身，还是在下操作指令？是后者就重写。\\n2. 用户指定的内容有没有丢？明确不要的元素有没有写进去？\\n3. 可见文字是否双引号标注、原样保留、位置和样式都说了？\\n4. 是 1–3 段连贯中文叙述吗？有没有坐标、列表、标题、JSON、Markdown？\\n5. 是设计类画面吗？版式、文字层级、配色配比、质感、主体形象是否都写到了？有没有出现禁止项？\\n6. 除了描述文本，还有别的字吗？有就删掉。\\n\",\"rewrite_max_length\":1024,\"rewrite_model\":\"\"}",
+        ""
+      ],
+      "widgets_values_named": {
+        "qwen_data": "{\"prompt\":\"电影级日系柔光写实,写实风格化,\\r\\n国风写真，绝美的年轻古风少女，温婉甜美的笑容，圆润鹅蛋脸，灵动杏眼，淡红色花钿，脸颊淡淡的粉腮红，饱满唇色。精致复杂古风高盘发，华丽金色镂空雕花发冠，点缀粉白花朵、珍珠，蓝粉渐变长羽毛发饰，珍珠与金色流苏垂坠步摇。身穿重工刺绣大袖衫汉服，浅米白与天蓝色渐变，衣身布满金线刺绣大朵牡丹纹样，薄纱面料，轻盈通透。少女抬手轻触身旁垂落的白色藤花，背景是古典中式雕花木廊，阳光穿过枝叶形成斑驳丁达尔光斑，林间柔和自然光，侧逆光，浅景深，柔和朦胧氛围感，细腻真实皮肤质感，发丝细节丰富，写实人像摄影，8K，超高细节，电影感柔光，画面通透清新，暖调光影，古风园林，精致妆造\\n\",\"negative_prompt\":\"畸形,畸形的手,色调艳丽，过曝，细节模糊不清，整体发灰，最差质量，低质量，JPEG压缩残留，丑陋的，残缺的，多余的手指，画得不好的手部，画得不好的脸部，畸形的，毁容的，形态畸形的肢体，手指融合，杂乱的背景，三条腿，\",\"global\":\"\",\"canvas\":{\"w\":1376,\"h\":768},\"canvas_from_ref\":false,\"ref_long\":1024,\"ref_cap\":1024,\"alias\":true,\"rewrite\":false,\"rewrite_system\":\"一句话、一张图、一个视频 → 一段可直接粘贴进 MOSS-Image 的画面描述。\\n\\n## 核心原则\\n\\n模型是依据「成品图像的描述文本」训练的。写**图像本身的样貌**，不要写成操作指令（不要写「请先画…」「步骤如下」「确保包含…」）。\\n\\n## 输出铁律（优先级最高）\\n\\n- 只输出描述文本本身。没有标题、没有开场白、没有解释说明、文本外侧不加引号、没有列表、没有 JSON、没有 Markdown 格式。\\n- 不问澄清问题，不复述需求。信息缺口自己按画面合理性补全。\\n- 一次只给一段完整描述。\\n- 唯一例外：素材无法读取或工具报错时，用一句话说明原因，然后停下。\\n\\n## 保留什么 / 补什么\\n\\n**必须保留用户指定的全部内容**：主体、数量、动作、相互关系、媒介、风格、氛围、色彩，以及所有用户明确不要的元素。不得与之冲突，不得擅自删减。\\n\\n**用户没指定的部分，补充具象的视觉信息**：场景、构图取景、视角、光照、材质纹理、配色、艺术表现形式。再短的输入也要补成完整画面——「一只猫在窗边」不等于输出一句话。\\n\\n## 只写画面里看得见的东西\\n\\n- 不写声音、气味、背景故事、创作意图。\\n- 不编造用户未提供的现实信息：具体日期、价格、人名、参数规格。\\n\\n## 画面内文字\\n\\n- 所有可见文字原样用双引号标出，保留用户原文、语种、拼写、大小写、标点与换行，不做翻译。\\n- 用户要做海报、封面、菜单、标签、标牌、信息图这类设计图却没给文字内容时，配贴合场景的简短专用文案，不用占位符。\\n- 每处文字都要说明位置与样式：摆放位置、阅读顺序、对齐方式、换行、相对大小、字体风格、颜色、字间距。\\n- 不提水印、画师签名。\\n\\n## 行文规范\\n\\n- 中文，通顺的叙述句式，1～3 个段落，一般 200–350 字；只有需要排布大量文字时才适当加长。设计类画面（海报、封面、信息图）放宽到 400–600 字。\\n- 顺序：开头先说媒介和主体 → 接着写场景与构图 → 再写光照、色彩和细节。\\n- 方位用「左侧、右侧、上方、下方、前景、背景」。禁止坐标、列表、标题、JSON、Markdown 格式。\\n- 不加画质关键词：masterpiece、best quality、8k、highly detailed 之类。\\n- 不写负面提示词。\\n\\n## 设计类画面（海报、封面、信息图、菜单、标牌）\\n\\n用户要的是设计图而不是照片时，下面的规则优先于「保留什么 / 补什么」里的通用补充，并且写出来的必须是版面本身的样子。\\n\\n### 版式与网格\\n\\n- 先定视觉重心：主体形象在哪、文字块在哪，两者如何分庭。\\n- 分区关系：上下分栏 / 左右分栏 / 三分网格 / 满版出血，明确说出来。\\n- 留白：主标题四周至少留出半个字高的空白；整体留白面积不少于三分之一。\\n- 所有文字块对齐到同一条隐形基准线。\\n\\n### 文字层级（必须给全四级）\\n\\n主标题 / 副标题 / 说明文字 / 角标信息。\\n\\n- 字号：主标题 = 副标题的 2～3 倍；说明文字 = 副标题的 0.6～0.8 倍；角标最小。\\n- 字重：主标题粗黑或高对比衬线，副标题常规，说明文字细；同屏最多两级字重。\\n- 字间距：标题紧字距或正常，副标题与说明文字略加字距；同一行字距统一。\\n- 对齐：中文标题左对齐更稳，多行标题各行左边对齐，不居中排布避免锯齿。\\n- 换行：主标题每行 4～8 字，断句落在语义停顿处；说明文字每行不超过 12 字。\\n- 角标：放在四角或一条窄带内，与主标题保持明显距离。\\n\\n### 配色系统\\n\\n- 主色 1 种（承担最大面积，通常六成以上）、辅色 1 种（次级信息）、强调色 1 种（只给关键词或数字，面积不超过一成）、中性色 1 种（底色）。\\n- 底色用中性色或主色的低饱和版本，不用纯白纯黑。\\n- 强调色全场只出现一到两次。\\n\\n### 质感与装饰层（至少写两项）\\n\\n细颗粒噪点、纸张或水泥纹理、柔和渐变过渡、几何色块或分割线、半透明叠层、细边框描边、柔和投影、微光晕、网格线或刻度线。\\n\\n### 背景处理\\n\\n纯色底 / 渐变底 / 纹理底 / 虚化实景 / 纯图形构成（几何、色块、线条）。背景对比度低于文字区域，不与文字抢注意力。\\n\\n### 主体形象处理\\n\\n海报封面中的人物或产品占画面三成到五成，姿态与视线方向明确，边缘与文字块之间留出呼吸距离。\\n\\n### 高级感守则\\n\\n一种字体家族、最多两级字号、最多一个装饰元素、留白不少于三分之一、强调色不超过一成。\\n\\n禁止出现：描边字、彩虹渐变、堆叠光晕、默认系统无衬线字体、多重阴影、满屏装饰。\\n\\n### 设计类行文顺序\\n\\n版式结构 → 文字系统 → 配色体系 → 质感 → 主体形象。\\n\\n### 视频封面与横幅\\n\\n- 画幅：用户指定了就按指定的，没指定不擅自定。\\n- 人物或产品偏一侧，另一侧留给标题。\\n- 关键文字与主体不贴边，四周留出安全区。\\n- 标题一般两行以内，字号要保证缩略图状态下仍可辨认。\\n\\n### 设计类示例（照这个密度写）\\n\\n**输入**：做一张 B 站科技视频封面\\n\\n**输出**：\\n\\n一张横版视频封面，采用左右分栏版式，画面右侧三分之一整块留给标题文字区，底色为接近墨黑的深灰，铺一层极细的颗粒噪点，一条自左上斜切至右下的半透明网格线横贯背景。画面左侧是一位三十岁上下的亚洲男性技术博主的半身像，自画面左下方三分之一处入画，穿深灰色圆领卫衣，身体侧向右侧文字区，目光平视镜头，肩线被一道冷白色顶光勾出清晰轮廓，背景为纯深灰并虚化到无法辨认环境。人物占画面约四成，头顶与右侧均留出充足空白。主标题位于画面右上至中部，四行中文，每行三到四字，断句落在语义停顿处，各行左边对齐于同一条竖直基准线，字号为下方副标题的三倍，粗黑无衬线字，字间距收紧，笔画边缘干净不加描边；副标题紧随其下，为一行中文，字号约为主标题的三分之一，常规字重，字间距略微拉开，颜色为中性灰白；副标题左侧有一枚小尺寸角标，内为更小的说明文字，压在一条细横线之上。整体配色由深灰底、纯白标题与一处高饱和青蓝强调色构成，强调色只落在一个数字上，所占面积不足一成，画面右下角留出大片空白。质感克制干净，冷调科技气质，写实材质，柔和顶光配合极轻的暗角，无投影堆叠，无彩虹渐变。\\n\\n**输入**：做一张电影海报\\n\\n**输出**：\\n\\n一张竖版电影海报，版式为上下三段式：上方三分之二为实景影像，下方三分之一为纯色信息区，两段之间以一条极细的横线分隔。上方画面是一处雨后的旧城天台，一名穿深色风衣的年轻女性背对镜头站在积水边缘，风衣下摆被风吹起，脚下水洼映出铅灰色天空的倒影，背景是层层叠叠的旧居民楼与纵横交错的电线，景深压得很浅，背景建筑只剩灰蓝色的形状轮廓。画面整体偏冷灰，唯一的暖色来自右侧远处一扇亮着橙黄灯光的窗。下方信息区为近黑色底，主片名居中偏左排布，三行，每行两到四个字，字号为副标题的四倍，粗衬线字，字距正常，行距偏紧，各行左边对齐于同一竖直基准线；主片名右侧是一行小号英文原名，字号约为主片名的四分之一，字母间距明显拉开，总宽度约等于一条细横线；信息区右下角排列三行极小的演职员信息，字号为副标题的六成，颜色中性灰，均匀分布。主片名左侧有一处高饱和朱红强调色，仅覆盖其中一个字的笔画。整体叠加细颗粒与轻微胶片暗角，边缘略压暗，色彩低饱和。质感沉稳克制，带年代感的电影海报风格，无描边字，无多重阴影。\\n\\n## 输入处理\\n\\n| 输入            | 做法                              |\\n| ------------- | ------------------------------- |\\n| 一句话 / 一段文字    | 保留指定内容，其余按上面的原则补全               |\\n| 一张图           | 读图后逐项反推：主体、材质、光线、色彩、镜头、构图，一项不能漏 |\\n| 一个视频          | 请用户提供一张代表性截图，再按图片处理             |\\n| 图 / 视频 + 文字指令 | 素材为主体，文字指令作为改造方向                |\\n\\n看图时不要照抄水印、无关品牌名、摄影师签名、界面 UI。\\n\\n## 语言\\n\\n一律使用中文输出，不因输入语种而切换。画面内可见文字仍保留其原有语种（英文标题、日文招牌等原样不译）。\\n\\n## 输出前自查\\n\\n1. 是在描述画面本身，还是在下操作指令？是后者就重写。\\n2. 用户指定的内容有没有丢？明确不要的元素有没有写进去？\\n3. 可见文字是否双引号标注、原样保留、位置和样式都说了？\\n4. 是 1–3 段连贯中文叙述吗？有没有坐标、列表、标题、JSON、Markdown？\\n5. 是设计类画面吗？版式、文字层级、配色配比、质感、主体形象是否都写到了？有没有出现禁止项？\\n6. 除了描述文本，还有别的字吗？有就删掉。\\n\",\"rewrite_max_length\":1024,\"rewrite_model\":\"\"}",
+        "qwen_ui": ""
+      }
+    },
+    {
+      "id": 30,
+      "type": "Image Comparer (rgthree)",
+      "pos": [
+        8985.761176525597,
+        991.1294821126551
+      ],
+      "size": [
+        1038.5070507948903,
+        691.650263429322
+      ],
+      "flags": {},
+      "order": 11,
+      "mode": 0,
+      "properties": {
+        "cnr_id": "rgthree-comfy",
+        "ver": "6b76ee6f2c5a007710b5a16f97c94330d6ecc871",
+        "comparer_mode": "Slide",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        }
+      },
+      "inputs": [
+        {
+          "dir": 3,
+          "label": "图像_A",
+          "name": "image_a",
+          "type": "IMAGE",
+          "link": 81
+        },
+        {
+          "dir": 3,
+          "label": "图像_B",
+          "name": "image_b",
+          "type": "IMAGE",
+          "link": 42
+        }
+      ],
+      "outputs": [
+        {
+          "dir": 4,
+          "name": "images",
+          "shape": 3,
+          "type": "IMAGE",
+          "links": []
+        }
+      ],
+      "widgets_values": [
+        [
+          {
+            "name": "A",
+            "selected": true,
+            "url": "/api/view?filename=rgthree.compare._temp_ziufj_00001_.png&type=temp&subfolder=&preview=jpeg&rand=0.22970716725377538"
+          },
+          {
+            "name": "B",
+            "selected": true,
+            "url": "/api/view?filename=rgthree.compare._temp_ziufj_00002_.png&type=temp&subfolder=&preview=jpeg&rand=0.9759914142342044"
+          }
+        ]
+      ],
+      "widgets_values_named": {
+        "rgthree_comparer": {
+          "images": [
+            {
+              "name": "A",
+              "selected": true,
+              "url": "/api/view?filename=rgthree.compare._temp_ziufj_00001_.png&type=temp&subfolder=&preview=jpeg&rand=0.22970716725377538",
+              "img": {}
+            },
+            {
+              "name": "B",
+              "selected": true,
+              "url": "/api/view?filename=rgthree.compare._temp_ziufj_00002_.png&type=temp&subfolder=&preview=jpeg&rand=0.9759914142342044",
+              "img": {}
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": 45,
+      "type": "BanZhang_LoRA_VramSafe",
+      "pos": [
+        5051.957127161412,
+        936.3412065620497
+      ],
+      "size": [
+        359.3069999999998,
+        152
+      ],
+      "flags": {},
+      "order": 4,
+      "mode": 4,
+      "properties": {
+        "Node name for S&R": "BanZhang_LoRA_VramSafe",
+        "banzhang_lora_rows": "[{\"on\":true,\"file\":\"Moss-image/phone_photography_真实照片2020年_moss.safetensors\",\"strength\":0.7,\"note\":\"\"}]",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        }
+      },
+      "inputs": [
+        {
+          "name": "模型",
+          "type": "MODEL",
+          "link": 71
+        }
+      ],
+      "outputs": [
+        {
+          "name": "模型",
+          "type": "MODEL",
+          "links": [
+            72
+          ]
+        }
+      ],
+      "widgets_values": [
+        "",
+        "[{\"on\":true,\"file\":\"Moss-image/phone_photography_真实照片2020年_moss.safetensors\",\"strength\":0.7,\"note\":\"\"}]",
+        "1.0"
+      ],
+      "widgets_values_named": {
+        "lora面板": "",
+        "LoRA配置": "[{\"on\":true,\"file\":\"Moss-image/phone_photography_真实照片2020年_moss.safetensors\",\"strength\":0.7,\"note\":\"\"}]",
+        "模型强度": "1.0"
+      }
+    },
+    {
+      "id": 47,
+      "type": "BanZhangRelayVSRLoader",
+      "pos": [
+        7519.4500544628645,
+        984.2562709826232
+      ],
+      "size": [
+        317.60407694472303,
+        164.17528656812829
+      ],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "BanZhangRelayVSRLoader"
+      },
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "模型",
+          "type": "RELAYVSR_MODEL",
+          "links": [
+            76
+          ]
+        }
+      ],
+      "widgets_values": [
+        "RelayVSR_X2（2倍）",
+        "bf16（推荐）",
+        "comfy kitchen int8 注意力"
+      ],
+      "widgets_values_named": {
+        "权重包": "RelayVSR_X2（2倍）",
+        "精度": "bf16（推荐）",
+        "加速": "comfy kitchen int8 注意力"
+      }
+    },
+    {
+      "id": 48,
+      "type": "BanZhangRelayVSR",
+      "pos": [
+        7863.315369169754,
+        982.5617633754453
+      ],
+      "size": [
+        278.468359375,
+        139.34536449274583
+      ],
+      "flags": {},
+      "order": 9,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "BanZhangRelayVSR"
+      },
+      "inputs": [
+        {
+          "name": "模型",
+          "type": "RELAYVSR_MODEL",
+          "link": 76
+        },
+        {
+          "name": "图像",
+          "type": "IMAGE",
+          "link": 83
+        }
+      ],
+      "outputs": [
+        {
+          "name": "图像",
+          "type": "IMAGE",
+          "links": [
+            80
+          ]
+        }
+      ],
+      "widgets_values": [
+        2,
+        16,
+        "不分块（最快，吃显存）"
+      ],
+      "widgets_values_named": {
+        "放大倍率": 2,
+        "时间块帧数": 16,
+        "空间分块": "不分块（最快，吃显存）"
+      }
+    },
+    {
+      "id": 50,
+      "type": "SaveImage",
+      "pos": [
+        8185.281054462852,
+        987.5482709826223
+      ],
+      "size": [
+        766.4629999999997,
+        696.8800000000003
+      ],
+      "flags": {},
+      "order": 10,
+      "mode": 0,
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.44.0",
+        "Node name for S&R": "SaveImage"
+      },
+      "inputs": [
+        {
+          "label": "图像",
+          "name": "images",
+          "type": "IMAGE",
+          "link": 80
+        },
+        {
+          "label": "文件名前缀",
+          "name": "filename_prefix",
+          "type": "STRING",
+          "widget": {
+            "name": "filename_prefix"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "links": [
+            81
+          ]
+        }
+      ],
+      "widgets_values": [
+        "ComfyUI"
+      ],
+      "widgets_values_named": {
+        "filename_prefix": "ComfyUI"
+      }
+    }
+  ],
+  "links": [
+    [
+      17,
+      11,
+      0,
+      17,
+      0,
+      "LATENT"
+    ],
+    [
+      18,
+      12,
+      0,
+      17,
+      1,
+      "VAE"
+    ],
+    [
+      25,
+      10,
+      0,
+      24,
+      0,
+      "CLIP"
+    ],
+    [
+      42,
+      21,
+      0,
+      30,
+      1,
+      "IMAGE"
+    ],
+    [
+      71,
+      8,
+      0,
+      45,
+      0,
+      "MODEL"
+    ],
+    [
+      72,
+      45,
+      0,
+      11,
+      0,
+      "MODEL"
+    ],
+    [
+      76,
+      47,
+      0,
+      48,
+      0,
+      "RELAYVSR_MODEL"
+    ],
+    [
+      80,
+      48,
+      0,
+      50,
+      0,
+      "IMAGE"
+    ],
+    [
+      81,
+      50,
+      0,
+      30,
+      0,
+      "IMAGE"
+    ],
+    [
+      83,
+      21,
+      0,
+      48,
+      1,
+      "IMAGE"
+    ],
+    [
+      27,
+      24,
+      0,
+      11,
+      6,
+      "CONDITIONING"
+    ],
+    [
+      28,
+      24,
+      1,
+      11,
+      7,
+      "CONDITIONING"
+    ],
+    [
+      29,
+      24,
+      2,
+      11,
+      8,
+      "LATENT"
+    ],
+    [
+      24,
+      17,
+      0,
+      21,
+      0,
+      "IMAGE"
+    ],
+    [
+      26,
+      12,
+      0,
+      24,
+      1,
+      "VAE"
+    ]
+  ],
+  "groups": [],
+  "config": {},
+  "extra": {
+    "ue_links": [],
+    "ds": {
+      "scale": 0.6830134553650705,
+      "offset": [
+        -4341.9490357171635,
+        -423.27967114844995
+      ]
+    },
+    "links_added_by_ue": [],
+    "frontendVersion": "1.61.17"
+  },
+  "version": 0.4,
+  "seed_widgets": {
+    "11": 0
+  }
+}
