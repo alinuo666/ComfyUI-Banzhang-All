@@ -139,12 +139,11 @@ class Decision(NamedTuple):
 
 def decide(rows, width, itemsize, heads, head_dim, ff_width, total, free, loaded,
            weights, block, streams, ram, host_reserve, penalty=0, page=32,
-           prefer_vram=False, no_nvml_pad=0, slack=0, peak_work=0):
+           prefer_vram=False, no_nvml_pad=0, slack=0, peak_work=0, can_slice=False):
     """按当前模型实际所需页数和可回收页核算。weights 为 0 表示无可管理的动态页。"""
     pool = min(total, max(0, free) + max(0, loaded))
     # 显存优先模式与缺失 NVML 驱动校验时加厚安全垫，防止 WDDM 后台占用或突发峰值击穿。
     extra_pad = (min(1024, max(256, total // 16)) if prefer_vram else 0) + max(0, no_nvml_pad)
-    base_floor = max(host_reserve, 512)
     safety = max(host_reserve, min(1536, max(512, total // 16))) + penalty + extra_pad
     # 保留整层投影回退余量。已打包的输入 h 在测 free 时已经占用显存。
     def size(columns):
@@ -188,21 +187,20 @@ def decide(rows, width, itemsize, heads, head_dim, ff_width, total, free, loaded
         groups = 1
     chunks = min(max(chunks, groups), max(1, rows // 512))
     groups = min(groups, heads, chunks)
-    # 算账与执行同源：头分组生效时按实际单组激活核算，不再按未分块完整 QKV 双重虚扣。
-    if groups > 1:
+    # 算账与执行同源：只有权重实测可切片且实际启用分组投影（groups >= 4）时，
+    # 才按单组 QKV 核算；int8_convrot / LoRA 等不可切片层会整层回退，必须按完整 QKV 记账。
+    if can_slice and groups >= 4:
         attn_work = size(max(3 * width, 2 * width + (3 * heads * head_dim + groups - 1) // groups))
     else:
         attn_work = work_full
     real_work = max(attn_work, base + (ff + chunks - 1) // chunks)
-    # 实测宽裕（slack > 0）时允许回收理论激活估算的冗余：
-    # 已有实测层内峰值（peak_work > 0）时直接按 1.15 倍实测峰值 + 64 MiB 建底线，不再拍脑袋猜比例；
-    # 若真遇到激活峰值压低余量，下步低水位检测会立刻清零 slack 并加罚弹回。
-    if peak_work > 0:
-        work_floor = min(real_work, max(256, int(peak_work * 1.15) + 64))
+    # 仅在拿到实测含碎片峰值（peak_work > 0）且本步无惩罚时收敛多余理论估算：
+    # 用 1.20 倍实测缓存池峰值 + 256 MiB 缓冲替代理论上限，绝不压穿真实占用。
+    if peak_work > 0 and penalty == 0:
+        eff_work = min(real_work, max(256, int(peak_work * 1.20) + 256))
     else:
-        work_floor = min(real_work, max(256, real_work // 3))
-    hard_reserve = base_floor + extra_pad + (transfer or block) + work_floor
-    reserve = max(hard_reserve, margin + real_work - max(0, int(slack)))
+        eff_work = real_work
+    reserve = margin + eff_work
     tight = pool < reserve + page
     limit = max(page, pool - reserve) if weights and pool < weights + reserve else 0
     return Decision(chunks, groups, reserve, limit, 0 if tight else transfer, tight)

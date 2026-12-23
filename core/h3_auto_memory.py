@@ -181,27 +181,23 @@ def _smart_plan(state, model, h, options, total, free):
             or not getattr(mm, "device_supports_non_blocking", lambda _: False)(h.device)):
         streams = 0
     host = int(getattr(mm, "extra_reserved_memory", lambda: 0)() // MIB)
-    # 一次采样内记录低水位：遇压立即清零回收余量并加罚，实测宽裕则按比例快速回补（适配 4 步短采样）。
+    # 一次采样内记录低水位：遇压立即加罚保护，宽裕时仅退还此前加罚，不虚空扣减安全预留。
     samples = state.get("free_samples")
     penalty = state.get("penalty", 0)
-    slack = state.get("slack", 0)
     floor = max(host, 512)
     if samples:
         lowest = min(samples)
         if lowest < floor:
-            slack = 0
             penalty = min(total // 4, penalty + floor - lowest + 128)
-        elif lowest > floor + 256:
-            surplus = (lowest - floor - 128) * 3 // 4
-            if penalty > 0:
-                cut = min(penalty, surplus)
-                penalty -= cut
-                surplus -= cut
-            if surplus > 0:
-                slack = min(total // 4, slack + surplus)
+        elif penalty > 0 and lowest > floor + 256:
+            penalty = max(0, penalty - (lowest - floor - 128) // 2)
     state["penalty"] = penalty
-    state["slack"] = slack
     state["free_samples"] = []
+    if state.get("peak_rows") != h.shape[0]:
+        state["peak_rows"] = h.shape[0]
+        state["peak_work_mib"] = 0
+    if "can_slice" not in state:
+        state["can_slice"] = _can_grouped_proj_slice(model, h.dtype)
     attn = model.blocks[0].attn
     fc1 = getattr(getattr(model.blocks[0], "mlp", None), "fc1", None)
     ff_width = getattr(fc1, "out_features", None) or 6 * h.shape[1]
@@ -210,8 +206,9 @@ def _smart_plan(state, model, h, options, total, free):
     d = smart.decide(h.shape[0], h.shape[1], h.element_size(), attn.heads, attn.head_dim,
                      ff_width, total, free, loaded, weights, block, streams, ram,
                      host, penalty, page // MIB,
-                     prefer_vram=prefer_vram, no_nvml_pad=no_nvml_pad, slack=slack,
-                     peak_work=state.get("peak_work_mib", 0))
+                     prefer_vram=prefer_vram, no_nvml_pad=no_nvml_pad,
+                     peak_work=state.get("peak_work_mib", 0),
+                     can_slice=state["can_slice"])
     state["tight"] = d.tight
     state["ram"] = ram
     state["floor_mib"] = floor
@@ -247,7 +244,7 @@ def _prepare(state, model, h, options, small):
             cached_free = max(0, mem_res(h.device) - mem_alloc(h.device))
             first_step = state.get("last") is None
             if (first_step and cached_free >= 2 * policy.PAGE) or (
-                    cached_free >= 4 * policy.PAGE and free < total - 256 * MIB):
+                    cached_free >= 8 * policy.PAGE and free * 4 < total * 3):
                 soft_empty = getattr(policy.mm, "soft_empty_cache", None)
                 if callable(soft_empty):
                     soft_empty()
@@ -385,6 +382,17 @@ def _can_grouped_proj(model):
                 or getattr(qkv, "_forward_pre_hooks", None))
 
 
+def _can_grouped_proj_slice(model, dtype):
+    """检测第 0 层 qkv_proj 是否真正支持分组切片，用于与执行路径同源记账。"""
+    if not _can_grouped_proj(model):
+        return False
+    qkv = model.blocks[0].attn.qkv_proj
+    w = getattr(qkv, "weight", None)
+    if w is None or getattr(qkv, "weight_function", None) or getattr(qkv, "weight_lowvram_function", None):
+        return False
+    return bool(h3_mem._slice_supported(w, dtype, True))
+
+
 def attach(patcher, small=False, *, mode=None, selector=None):
     model = patcher.get_model_object("diffusion_model")
     blocks = getattr(model, "blocks", None)
@@ -429,10 +437,11 @@ def attach(patcher, small=False, *, mode=None, selector=None):
             cache_obj.windows.clear()
             cache_obj = None
         track_peak = bool(state is not None and state.get("smart") and h.is_cuda and not torch.version.hip)
-        alloc_before = 0
+        alloc_before = res_before = 0
         if track_peak:
             try:
                 alloc_before = torch.cuda.memory_allocated(h.device)
+                res_before = torch.cuda.memory_reserved(h.device)
                 torch.cuda.reset_peak_memory_stats(h.device)
             except (RuntimeError, AttributeError):
                 track_peak = False
@@ -445,7 +454,9 @@ def attach(patcher, small=False, *, mode=None, selector=None):
         finally:
             if track_peak:
                 try:
-                    peak_delta = max(0, torch.cuda.max_memory_allocated(h.device) - alloc_before) // MIB
+                    alloc_delta = max(0, torch.cuda.max_memory_allocated(h.device) - alloc_before)
+                    res_delta = max(0, torch.cuda.max_memory_reserved(h.device) - res_before)
+                    peak_delta = max(alloc_delta, res_delta) // MIB
                     if peak_delta > 0:
                         prev_peak = state.get("peak_work_mib", 0)
                         state["peak_work_mib"] = max(prev_peak, peak_delta) if prev_peak else peak_delta

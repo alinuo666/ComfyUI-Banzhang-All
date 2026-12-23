@@ -1848,6 +1848,40 @@ def _snap_imported_frames(raw_frames, max_frames=None):
     return max(22, snapped)
 
 
+def imported_take_film(name, cid, take=None, meta=None):
+    """判定指定版本是否为外部导入态；若是且导入原片文件存在，返回该版本固定导入成片路径，否则返回空串。
+
+    版本级判定（而非仅看段顶层 source），保证：
+    1. 后续对同一段重新启用一采生成新 take 时，新 take 自动恢复严格一采校验；
+    2. 永远锚定该版本的导入成片（trec['import_film'] 或 clip_film(name, cid, take)），
+       绝不读取会被二采/三采收片覆盖的 meta['film']，杜绝「二采套二采」反复重编。
+    """
+    if not name or not cid:
+        return ""
+    if meta is None:
+        meta = load_clip(name, cid) or {}
+    if not isinstance(meta, dict):
+        return ""
+    t = int(take or meta.get("current_take") or 0)
+    if t < 1:
+        return ""
+    tp = meta.get("take_params") or {}
+    trec = tp.get(str(t)) or {}
+    if not isinstance(trec, dict):
+        trec = {}
+    is_imp = (trec.get("source") == "imported")
+    if not is_imp:
+        # 兼容历史已导入段（升级前只写了段级 source='imported'，未写版本级标记）
+        has_s1_sig = bool(trec.get("first_stage_signature"))
+        has_s1_stage = bool((trec.get("stages") or {}).get("s1"))
+        if meta.get("source") == "imported" and t == 1 and not has_s1_sig and not has_s1_stage:
+            is_imp = True
+    if not is_imp:
+        return ""
+    cand = str(trec.get("import_film") or "") or clip_film(name, cid, t)
+    return cand if (cand and os.path.isfile(cand)) else ""
+
+
 def import_video_clip(name, src_path, cid=None, insert_at=None, orig_name=""):
     """将外部视频导入为时间轴标准段落（source='imported'），保留母本以支持左右裁切。"""
     if not os.path.isfile(src_path):
@@ -1911,6 +1945,9 @@ def import_video_clip(name, src_path, cid=None, insert_at=None, orig_name=""):
         takes_list.append(take)
     tp = dict(meta.get("take_params") or {})
     trec = dict(tp.get(str(take)) or {})
+    trec["source"] = "imported"
+    trec["import_film"] = dest
+    trec.pop("imported_s1_sig", None)
     if out_w > 0 and out_h > 0:
         trec["width"] = int(out_w)
         trec["height"] = int(out_h)
@@ -2016,6 +2053,9 @@ def trim_imported_clip(name, cid, frames, trim_in_frames=None, width=None, heigh
     actual_frames = _snap_imported_frames(actual_frames, max_frames=new_frames)
     tp = dict(meta.get("take_params") or {})
     trec = dict(tp.get(str(take)) or {})
+    trec["source"] = "imported"
+    trec["import_film"] = dest
+    trec.pop("imported_s1_sig", None)
     if out_w > 0 and out_h > 0:
         trec["width"] = int(out_w)
         trec["height"] = int(out_h)

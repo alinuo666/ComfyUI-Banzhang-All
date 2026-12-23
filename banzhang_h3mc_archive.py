@@ -243,9 +243,13 @@ def check_first_stage_archive(graph, source):
     result = {"digest": signature["digest"], "take": None, "changed": []}
     meta = (chain.load_clip(name, cid) or {}) if name and cid else {}
     take = int(meta.get("current_take") or 0)
+    record = (meta.get("take_params") or {}).get(str(take)) or {}
+    # 外部导入视频版本（版本级判定）：导入原片即一采等效源，跳过一采上游指纹校验，
+    # 由导演台本段读档口按内容指纹用 VAE+AudioVAE 现编并缓存后喂给二采。
+    if take >= 1 and name and cid and chain.imported_take_film(name, cid, take, meta=meta):
+        return dict(result, take=take, facefix_batches=record.get("facefix_batches") or {}, imported_source=True)
     if take < 1 or not os.path.isfile(chain.clip_cont(name, cid, take, "s1")):
         return dict(result, reason="当前版本没有一采潜空间")
-    record = (meta.get("take_params") or {}).get(str(take)) or {}
     saved = record.get("first_stage_signature") or {}
     if saved.get("version") != signature["version"]:
         return dict(result, reason="这一采档缺少可核验的上游指纹")

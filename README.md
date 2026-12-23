@@ -69,6 +69,11 @@ Three ready-to-use workflows live in [`workflows/`](workflows/) — download a J
 
 ## Changelog
 
+### v2.2.7 — 2026-12-23
+
+- New: **imported videos go straight to pass 2 / pass 3 / upscale** — external videos dropped onto the timeline now decode their own VAE + audio VAE latents on demand, with cached content fingerprints, so no first-pass archive is required; re-running pass 1 still checks strictly.
+- Updated: **standard three-pass workflow** to the 1222 version.
+
 ### v2.2.6 — 2026-12-22
 
 - Fixed: **cross-project prompt leakage** — switching projects no longer carries over the previous script; compile payload and one-pass fingerprint now use only current-segment fields.
@@ -293,6 +298,11 @@ Please open a GitHub Issue and include your ComfyUI version plus the last lines 
 [`workflows/`](workflows/) 目录提供三个成品工作流，下载 JSON 直接拖进 ComfyUI 即可使用：标准三采、Tela 三采引擎、ACE Music 一键流。
 
 ## 更新日志
+
+### v2.2.7 — 2026-12-23
+
+- 新增：**外部导入视频直通二采／三采／超分** —— 时间轴拖入的外部视频改为按需现编 VAE 与音频 VAE 潜空间并缓存内容指纹，无需一采潜空间档；重跑一采仍严格校验。
+- 更新：标准三采工作流至 1222 版。
 
 ### v2.2.6 — 2026-12-22
 
