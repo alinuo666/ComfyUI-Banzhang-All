@@ -1,7 +1,7 @@
 /* ============================================================
  * H3 媒体架 — 面板条（方案 A：双行吸顶工具栏）
  * ------------------------------------------------------------
- * 行 1：品牌标题 + 本段指示胶囊 + 荧光绿引用摘要 + 白瓷/暗室切换 + 两步防误触清空
+ * 行 1：品牌标题 + 本段指示胶囊 + 荧光绿引用摘要 + 白瓷/暗室切换 + 一键清空
  * 行 2：纯前端视图筛选（全部/仅看引用/图片/视频/音频，不改编号）+ 提示词排序/全部段 + 帧率/音频胶囊
  * ============================================================ */
 import { el, MAX_SLOTS } from "./csglide_rack_core.js";
@@ -66,28 +66,11 @@ export function installBar(ui) {
   };
   ui.applyTheme = applyTheme;
 
-  /* ---- 一键清空（两步武装防误触） ---- */
+  /* ---- 一键清空（点一下直接清空当前段全部素材） ---- */
   const bClear = el("button", "gmr-mini gmr-clear-btn", "清空");
   bClear.setAttribute("aria-label", "一键清空所有素材");
-  bClear.title = "点击两次清空当前段全部素材（图片、视频、音频），防止误触";
-  let clearTimer = 0;
-  const disarmClear = () => {
-    bClear.dataset.armed = "";
-    bClear.classList.remove("armed");
-    bClear.textContent = "清空";
-    clearTimeout(clearTimer);
-    clearTimer = 0;
-  };
+  bClear.title = "点击清空当前段全部素材（图片、视频、音频）";
   bClear.onclick = () => {
-    if (bClear.dataset.armed !== "1") {
-      bClear.dataset.armed = "1";
-      bClear.classList.add("armed");
-      bClear.textContent = "确认清空?";
-      ui.toast?.("再点一次「确认清空?」将清空当前架面所有图片、视频与音频", true, 4000);
-      clearTimer = setTimeout(disarmClear, 4000);
-      return;
-    }
-    disarmClear();
     st.slots.images = [];
     st.slots.videos = [];
     st.slots.audios = [];
@@ -217,6 +200,5 @@ export function installBar(ui) {
   ui.setAudioBaseline = setAudioBaseline;
   ui.destroyBar = () => {
     clearTimeout(armTimer); armTimer = 0;
-    clearTimeout(clearTimer); clearTimer = 0;
   };
 }

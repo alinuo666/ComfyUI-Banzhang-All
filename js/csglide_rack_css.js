@@ -165,9 +165,6 @@ export const RACK_CSS = `
 .gmr-clear-btn:hover {
   color: var(--gmr-danger); border-color: var(--gmr-danger); background: var(--gmr-danger-bg);
 }
-.gmr-clear-btn.armed {
-  color: #fff; background: var(--gmr-danger); border-color: var(--gmr-danger);
-}
 
 /* 视图筛选分段胶囊 */
 .gmr-tabs {

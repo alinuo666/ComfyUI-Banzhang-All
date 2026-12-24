@@ -81,6 +81,12 @@ Three ready-to-use workflows live in [`workflows/`](workflows/) — download a J
 
 ## Changelog
 
+### v2.2.8 — 2026-12-24
+
+- Rebuilt: **Banzhang video loader (BZ_RippleClip)** — dual-theme white-porcelain / dark-room layout, fast keyframe thumbnail seeking, streaming waveform decoding and isolated thread pools with generation-cancel tokens to fix timeouts on long videos.
+- Changed: **removed the built-in default shot prompt** from Director Studio — scenes with no prompt now send 0 words instead of injecting demo text.
+- Added: 3 node screenshots (video loader, H3 multi-character swap, video combine cinema grader) and 2 workflows (character swap, moss text-to-image).
+
 ### v2.2.7 — 2026-12-23
 
 - New: **imported videos go straight to pass 2 / pass 3 / upscale** — external videos dropped onto the timeline now decode their own VAE + audio VAE latents on demand, with cached content fingerprints, so no first-pass archive is required; re-running pass 1 still checks strictly.
@@ -322,6 +328,12 @@ Please open a GitHub Issue and include your ComfyUI version plus the last lines 
 [`workflows/`](workflows/) 目录提供三个成品工作流，下载 JSON 直接拖进 ComfyUI 即可使用：标准三采、Tela 三采引擎、ACE Music 一键流。
 
 ## 更新日志
+
+### v2.2.8 — 2026-12-24
+
+- 重构：**班长视频加载器（BZ_RippleClip）** —— 白瓷／暗室双主题布局、关键帧快速寻帧缩略图、流式波形解码与独立线程池＋代际取消令牌，根治长视频超时无响应。
+- 变更：**移除导演台内置默认提示词** —— 无提示词场景按 0 字送模型，不再注入演示文案。
+- 新增：3 张节点截图（视频加载器、H3 多角色替换、视频合并电影调色台）与 2 个工作流（角色替换、moss 文生图）。
 
 ### v2.2.7 — 2026-12-23
 

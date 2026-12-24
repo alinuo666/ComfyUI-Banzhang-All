@@ -176,10 +176,6 @@ const CSS = `
 .bzdesk .d-btn.danger:hover {
   border-color: var(--bzd-bad-bd); color: var(--bzd-bad-txt);
 }
-.bzdesk .d-btn.confirm {
-  background: var(--bzd-bad-bg); border-color: var(--bzd-bad-bd);
-  color: var(--bzd-bad-txt); font-weight: 600;
-}
 
 /* ---- 主内容区 ---- */
 .bzdesk-body {
@@ -574,7 +570,7 @@ app.registerExtension({
           <span class="d-sp"></span>
           <span class="d-actions">
             <button class="d-btn d-clear danger" type="button"
-              title="清空本段分镜提示词与片子级基调（点击两次确认，不动其他段和预设）">清空提示词</button>
+              title="清空本段分镜提示词与片子级基调（点一下直接清空，不动其他段和预设）">清空提示词</button>
             <button class="d-btn d-alias" type="button"
               title="别名模式：媒体架登记过的名字（小明 / @小明）直接当引用，在本段里高亮，点标签插进去的也是名字而不是 @图片N">别名：关</button>
             <button class="d-btn d-theme" type="button" title="切换白瓷 / 暗室主题">☾ 暗室</button>
@@ -1920,35 +1916,15 @@ app.registerExtension({
       });
 
       /* 一键清空当前提示词（本段分镜提示词 + 片子级基调）：
-         点一次进入 3 秒轻确认态，再点执行；复用 onSegChange/onGlobalChange 收口，
+         点一下直接清空；复用 onSegChange/onGlobalChange 收口，
          保证中央档案同步写入空串、刷新后不回弹，且不动其他段与预设。 */
-      let clearArmTimer = 0;
-      let clearArmed = false;
-      const resetClearArm = () => {
-        clearArmed = false;
-        if (clearArmTimer) { clearTimeout(clearArmTimer); clearArmTimer = 0; }
-        if (el.clearBtn) {
-          el.clearBtn.textContent = "清空提示词";
-          el.clearBtn.classList.remove("confirm");
-        }
-      };
       el.clearBtn.addEventListener("click", () => {
         const hasSeg = !!(edSeg.getText() || "").length;
         const hasGlobal = !!(edGlobal.getText() || "").length;
         if (!hasSeg && !hasGlobal) {
-          resetClearArm();
           toast("当前提示词已为空");
           return;
         }
-        if (!clearArmed) {
-          clearArmed = true;
-          el.clearBtn.textContent = "确认清空？";
-          el.clearBtn.classList.add("confirm");
-          if (clearArmTimer) clearTimeout(clearArmTimer);
-          clearArmTimer = setTimeout(resetClearArm, 3000);
-          return;
-        }
-        resetClearArm();
         if (hasSeg) {
           edSeg.setText("");
           onSegChange("");
@@ -2245,7 +2221,6 @@ app.registerExtension({
         if (chipKickTimer) { clearTimeout(chipKickTimer); chipKickTimer = null; }
         if (segKickTimer) { clearTimeout(segKickTimer); segKickTimer = null; }
         if (toastTimer) { clearTimeout(toastTimer); toastTimer = 0; }
-        if (clearArmTimer) { clearTimeout(clearArmTimer); clearArmTimer = 0; }
         /* 摘掉补全列表 / 悬停浮窗与 document 监听，避免节点销毁后残留 */
         try { edGlobal.destroy(); edSeg.destroy(); } catch (_) {}
         return onRemoved?.apply(this, arguments);
@@ -2441,7 +2416,6 @@ app.registerExtension({
         edSegDirty = false;       // 旧段的待收口文本绝不能跟着进新段
         lastGen = null;           // 代际也重新认识，避免读档后被误判为「新建」
         segKickRetry = 0;         // 读档 = 新一轮等待，兜底轮询的额度重置
-        resetClearArm();          // 读档/刷新复原清空按钮状态
         edGlobal.setText(st.global || "");
         updateGlobalPreview();
         /* 所见即所送：灌库恢复出非空片子级基调时自动展开，避免隐藏旧基调悄悄拼进模型。 */
